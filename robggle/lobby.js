@@ -37,6 +37,8 @@ function newCode() {
 }
 
 const clamp = (v, lo, hi, d) => (Number.isFinite(+v) ? Math.min(hi, Math.max(lo, Math.round(+v))) : d);
+const push = require('./push');
+const { getStore } = require('./store');
 const { blocked } = require('./dict');
 // Names show up in the public games list, so anything off-color becomes "Player".
 const cleanName = s => {
@@ -47,6 +49,23 @@ const cleanName = s => {
   return name;
 };
 
+// A player's icon: one emoji (the page offers a set to pick from), or nothing for their initial.
+const cleanEmoji = s => (typeof s === 'string' && s.length <= 4 && /^\p{Extended_Pictographic}\uFE0F?$/u.test(s) ? s : null);
+// A device's own id (see store.js): long, random, made by the page. Anything else is ignored.
+const cleanPid = s => (typeof s === 'string' && /^[a-f0-9]{24,64}$/.test(s) ? s : null);
+// "Game on!" pushes: nobody gets a second one for the same lobby, or from the same person, inside ten minutes.
+const INVITE_GAP_MS = 10 * 60000;
+const invited = new Map(); // "who|recipient pid" -> when
+function inviteWait(keys, now) {
+  let wait = 0;
+  for (const k of keys) { const at = invited.get(k); if (at && now - at < INVITE_GAP_MS) wait = Math.max(wait, INVITE_GAP_MS - (now - at)); }
+  return wait;
+}
+function markInvited(keys, now) {
+  for (const k of keys) invited.set(k, now);
+  if (invited.size > 5000) for (const [k, at] of invited) if (now - at > INVITE_GAP_MS) invited.delete(k);
+}
+
 class Lobby {
   constructor() {
     this.code = newCode();
@@ -56,6 +75,8 @@ class Lobby {
     this.phase = 'lobby';
     this.settings = { size: 4, minLen: 3, time: 120, handicap: false, funAwards: false, noGuess: false, chaos: false, chaosTypes: Object.keys(chaos.TYPES), mode: 'versus', penTime: 45, dryTime: 15 };
     this.customWords = new Set(); // challenged words the family voted in
+    this.kicked = new Set();      // devices the host removed: they can't come back to this lobby
+    this.playedPairs = new Set(); // "a|b" device pairs already written down as having played together here
     this.revealSpeed = 1;
     this.round = null;
     this.roundNo = 0;
@@ -83,12 +104,15 @@ class Lobby {
   }
 
   // ---------- membership ----------
-  join(ws, { role, name, token, build, app }) {
+  join(ws, { role, name, token, build, app, pid, emoji }) {
+    pid = cleanPid(pid);
     let m = token && [...this.members.values()].find(x => x.token === token);
+    if (!m && pid && this.kicked.has(pid)) return { error: 'The host removed you from this game.', code: 'kicked' };
     if (m) {
       if (m.ws && m.ws !== ws) { try { m.ws.close(4000, 'replaced'); } catch {} }
       m.ws = ws; m.connected = true;
       if (name) m.name = cleanName(name) || m.name;
+      if (emoji !== undefined && m.role === 'player') m.emoji = cleanEmoji(emoji);
     } else {
       role = role === 'screen' ? 'screen' : 'player';
       const players = [...this.members.values()].filter(x => x.role === 'player');
@@ -105,6 +129,7 @@ class Lobby {
         hcpHistory: [], // golf-style differentials, newest last
         ws, connected: true, leftAt: 0,
       };
+      if (role === 'player') { m.pid = pid; m.emoji = cleanEmoji(emoji); }
       this.members.set(m.id, m);
       if (!this.hostId) this.hostId = m.id;
     }
@@ -140,6 +165,79 @@ class Lobby {
     if (this.round) this.round.found.delete(m.id);
     if (!this.humansOnline()) this.emptySince = Date.now();
     this.broadcastState();
+  }
+
+  // The host removes a player. They're told, dropped, and (if their device has an id) kept out of this lobby.
+  kick(m, id) {
+    if (m.id !== this.hostId || id === m.id) return;
+    const x = this.members.get(String(id));
+    if (!x || x.bot || x.role !== 'player') return;
+    if (x.pid) this.kicked.add(x.pid);
+    this.send(x, { t: 'kicked', by: m.role === 'screen' ? 'the host' : m.name });
+    if (x.ws) { x.ws.member = null; x.ws.lobby = null; x.ws = null; }
+    this.leave(x);
+    const c = this.round && this.round.coop;
+    if (c && !c.ended && this.phase === 'playing' && c.holder === x.id) this.nextTurn();
+  }
+
+  // ---------- "game on!" invites ----------
+  // The phone's push address, so friends can tell this device a game is on.
+  device(m, msg) {
+    if (!m.pid || m.role !== 'player') return;
+    const token = String((msg && msg.token) || '').toLowerCase();
+    if (!/^[0-9a-f]{64,200}$/.test(token)) return;
+    const env = msg.env === 'sandbox' ? 'sandbox' : 'production';
+    if (m.pushToken === token) return;
+    m.pushToken = token;
+    getStore().saveDevice(m.pid, token, env).catch(err => console.error(`[robggle] saveDevice: ${err.message}`));
+  }
+
+  // Who this player has played with before (and isn't here already), newest first. Each player only ever
+  // sees their own list, and gets names and list positions back, never anyone's device id.
+  async pastPlayers(m) {
+    const ready = push.configured();
+    if (!m.pid || m.role !== 'player') return this.send(m, { t: 'past', ready, list: [] });
+    let rows = [];
+    try { rows = await getStore().pastPlayers(m.pid); } catch (err) { console.error(`[robggle] pastPlayers: ${err.message}`); }
+    const here = new Set([...this.members.values()].map(x => x.pid).filter(Boolean));
+    m.past = rows.filter(r => !here.has(r.pid) && !this.kicked.has(r.pid));
+    const now = Date.now();
+    this.send(m, {
+      t: 'past', ready,
+      list: m.past.map((r, i) => ({ i, name: r.name, games: r.games, lastAt: r.lastAt, can: ready && !!r.token, wait: inviteWait([`${this.code}|${r.pid}`, `${m.pid}|${r.pid}`], now) })),
+    });
+  }
+
+  async invite(m, picks) {
+    if (!m.pid || !m.past || !push.configured() || !Array.isArray(picks)) return;
+    const now = Date.now();
+    if (now - (m.invitedAt || 0) < 3000) return;
+    m.invitedAt = now;
+    const targets = [...new Set(picks.map(Number))].map(i => m.past[i])
+      .filter(r => r && r.token && !inviteWait([`${this.code}|${r.pid}`, `${m.pid}|${r.pid}`], now)).slice(0, 30);
+    for (const r of targets) markInvited([`${this.code}|${r.pid}`, `${m.pid}|${r.pid}`], now);
+    const payload = push.invitePayload({ from: m.name, code: this.code, playing: this.phase !== 'lobby' });
+    const results = await Promise.all(targets.map(r => push.sendOne(r, payload, { collapse: `rg-${this.code}` })));
+    let sent = 0;
+    results.forEach((res, k) => {
+      if (res.ok) { sent++; return; }
+      console.error(`[robggle] push to ${targets[k].name} failed: ${res.reason}`);
+      if (res.gone) getStore().dropToken(targets[k].token).catch(() => {});
+    });
+    this.send(m, { t: 'invited', sent, failed: targets.length - sent });
+    this.pastPlayers(m);
+  }
+
+  // Everyone here at the start of a round has now played together (written down once per pair per lobby).
+  notePlayedTogether() {
+    const here = this.playerList().filter(p => !p.bot && p.pid && p.connected);
+    const rows = [];
+    for (const a of here) for (const b of here) {
+      if (a.pid === b.pid || this.playedPairs.has(`${a.pid}|${b.pid}`)) continue;
+      this.playedPairs.add(`${a.pid}|${b.pid}`);
+      rows.push({ a: a.pid, b: b.pid, name: b.name });
+    }
+    if (rows.length) getStore().recordPairs(rows).catch(err => console.error(`[robggle] recordPairs: ${err.message}`));
   }
 
   pickHost() {
@@ -291,6 +389,7 @@ class Lobby {
     const { size, minLen, time } = this.settings;
     const coop = this.settings.mode === 'coop';
     if (coop && !this.playerList().some(p => !p.bot)) return this.send(m, { t: 'error', msg: 'Pass the Pen needs at least one person.' });
+    this.notePlayedTogether();
     let { tiles, words } = deal(size, minLen, coop ? 240 : time);
     if (process.env.ROBGGLE_DEV && this.devBoard && this.devBoard.length === size * size) { tiles = this.devBoard; words = solve(tiles, size, minLen); }
     const salt = crypto.randomBytes(4).toString('hex');
@@ -780,12 +879,22 @@ class Lobby {
     this.results();
   }
 
+  // Each round leaves a differential: how far behind the runner-up you finished, as a percent of their
+  // score. The winner's is negative: how far ahead they were, as a percent of their own score (so it can't
+  // pass -100). The handicap that comes out of those:
+  //   - behind, as a rule: the usual golf sum, the average of your best 40% of rounds (a win counts as 0);
+  //   - ahead of the runner-up on average over your recent rounds: a minus handicap, your average lead.
+  // Both get golf's 96% and stop at 60. A plus handicap adds that percent of the runner-up's score to your
+  // round; a minus one takes that percent of your own score off it.
   handicapIndex(m) {
     const h = m.hcpHistory;
     if (h.length < 2) return 0; // like golf, you need a couple of rounds before you get one
+    const tidy = x => Math.round(x * 0.96 * 10) / 10 || 0;
+    const mean = h.reduce((s, x) => s + x, 0) / h.length;
+    if (mean < 0) return Math.max(-60, tidy(mean));
     const n = Math.max(1, Math.ceil(h.length * 0.4));            // golf: best 8 of the last 20
-    const best = h.slice().sort((a, b) => a - b).slice(0, n);
-    return Math.min(60, Math.round((best.reduce((s, x) => s + x, 0) / n) * 0.96 * 10) / 10); // golf's 96%
+    const best = h.map(x => Math.max(0, x)).sort((a, b) => a - b).slice(0, n);
+    return Math.min(60, tidy(best.reduce((s, x) => s + x, 0) / n));
   }
 
   results() {
@@ -836,22 +945,26 @@ class Lobby {
 
     const bananaBonus = {}; // the Banana Split is a badge now, not points
     const after = id => gross[id] || 0;
-    const best = Math.max(0, ...players.map(p => after(p.id)));
+    const ranked = players.map(p => after(p.id)).sort((a, b) => b - a);
+    const best = Math.max(0, ranked[0] || 0);
+    // Handicaps are measured from second place: the runner-up is "par", people behind them get points
+    // back, and a winner who keeps running away with it gets points taken off.
+    const par = ranked.length > 1 && ranked[1] > 0 ? ranked[1] : best;
 
     const out = [];
     for (const m of players) {
       const g = after(m.id);
       const useHcp = this.settings.handicap && !r.coop;
       const hcp = useHcp ? this.handicapIndex(m) : 0;
-      const strokes = useHcp ? Math.round((hcp / 100) * best) : 0;
+      const strokes = useHcp ? Math.round((hcp / 100) * (hcp < 0 ? g : par)) || 0 : 0;
       const net = g + strokes;
       m.total += net;
-      if (useHcp && best > 0) {
-        m.hcpHistory.push(((best - g) / best) * 100);
+      if (useHcp && par > 0 && ranked.length > 1) {
+        m.hcpHistory.push(g > par ? -((g - par) / g) * 100 : ((par - g) / par) * 100);
         if (m.hcpHistory.length > 10) m.hcpHistory.shift();
       }
       out.push({
-        id: m.id, name: m.name, color: m.color, alliance: m.alliance,
+        id: m.id, name: m.name, color: m.color, emoji: m.emoji || null, alliance: m.alliance,
         gross: gross[m.id] || 0, bananaBonus: bananaBonus[m.id] || 0, hcp, strokes, round: net, total: m.total,
         words: (r.found.get(m.id) || new Map()).size, solos: soloCount[m.id] || 0, bridges: bridgeCount[m.id] || 0,
         nextHcp: this.settings.handicap ? this.handicapIndex(m) : 0,
@@ -991,6 +1104,12 @@ class Lobby {
     this.broadcastState();
   }
 
+  setEmoji(m, e) {
+    if (m.role !== 'player' || m.bot) return;
+    m.emoji = cleanEmoji(e);
+    this.broadcastState();
+  }
+
   rename(m, name) {
     m.name = cleanName(name) || m.name;
     this.broadcastState();
@@ -1000,7 +1119,7 @@ class Lobby {
   publicState() {
     return {
       t: 'state', code: this.code, phase: this.phase, hostId: this.hostId, settings: this.settings, roundNo: this.roundNo,
-      members: [...this.members.values()].map(m => ({ id: m.id, role: m.role, name: m.name, color: m.color, alliance: m.alliance, total: m.total, connected: m.connected, bot: m.bot || null, hcp: m.role === 'player' ? this.handicapIndex(m) : 0, build: m.build || 0, app: m.app ?? null })),
+      members: [...this.members.values()].map(m => ({ id: m.id, role: m.role, name: m.name, color: m.color, emoji: m.emoji || null, alliance: m.alliance, total: m.total, connected: m.connected, bot: m.bot || null, hcp: m.role === 'player' ? this.handicapIndex(m) : 0, build: m.build || 0, app: m.app ?? null })),
       alliances: [...this.alliances.values()],
       counts: this.counts(),
     };

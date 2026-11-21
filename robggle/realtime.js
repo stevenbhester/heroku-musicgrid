@@ -45,7 +45,7 @@ function attach(server, path) {
           const l = lobbies.get(String(msg.code || '').toUpperCase());
           if (!l) return ws.send(JSON.stringify({ t: 'error', code: 'nolobby', msg: "That lobby doesn't exist (or it ended)." }));
           const r = l.join(ws, msg);
-          if (r.error) ws.send(JSON.stringify({ t: 'error', msg: r.error }));
+          if (r.error) ws.send(JSON.stringify({ t: 'error', code: r.code, msg: r.error }));
           return;
         }
       }
@@ -64,8 +64,13 @@ function attach(server, path) {
         case 'passPen': return lobby.passPen(m);
         case 'addBot': return lobby.addBot(m, String(msg.level));
         case 'removeBot': return lobby.removeBot(m, String(msg.id));
+        case 'kick': return lobby.kick(m, String(msg.id));
+        case 'device': return lobby.device(m, msg);
+        case 'past': lobby.pastPlayers(m).catch(() => {}); return;
+        case 'invite': lobby.invite(m, msg.picks).catch(() => {}); return;
         case 'alliance': return lobby.setAlliance(m, msg.id);
         case 'rename': lobby.rename(m, msg.name); return;
+        case 'emoji': return lobby.setEmoji(m, msg.e);
         case 'buildStuck': return lobby.buildStuck(m);
         case 'lobby': return lobby.backToLobby(m);
         case 'resetScores': return lobby.resetScores(m);
