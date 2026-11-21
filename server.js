@@ -11,6 +11,8 @@ app.use('/lm', require('./lastmile'));
 // Robggle (family word game, source in stevenbhester/robggle): lobby list /rg/api/lobbies, game WebSocket /rg/ws.
 const robggle = require('./robggle');
 app.use('/rg', robggle.router);
+// TaraTube (private NG tube log for stevenhester.com/taratube, passcode in TARATUBE_KEY): /tt/events.
+app.use('/tt', require('./taratube'));
 
 app.use(express.json());
 const corsOptions ={
