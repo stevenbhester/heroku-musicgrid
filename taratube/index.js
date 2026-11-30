@@ -6,7 +6,8 @@
 // answers 503. Wrong passcodes are limited per address so it can't be guessed.
 //
 //   GET    /tt/events        all placements, oldest first
-//   POST   /tt/events        { at, kind: 'new'|'same', side: 'L'|'R', length_cm?, note? }
+//   POST   /tt/events        { at, kind: 'new'|'same', side: 'L'|'R', reason?, length_cm?, note? }
+//                             reason: 'pulled' | 'tape' | 'aged' | 'other'
 //   PATCH  /tt/events/:id    any of the same fields
 //   DELETE /tt/events/:id
 //   GET    /tt/check         200 when the passcode is right
@@ -38,6 +39,7 @@ function schema() {
         note TEXT,
         created_at TIMESTAMPTZ NOT NULL DEFAULT now())`)
       .then(() => pool.query('CREATE INDEX IF NOT EXISTS taratube_events_at ON taratube_events (at)'))
+      .then(() => pool.query('ALTER TABLE taratube_events ADD COLUMN IF NOT EXISTS reason TEXT'))
       .catch(e => { ready = null; throw e; });
   }
   return ready;
@@ -74,8 +76,10 @@ router.use((req, res, next) => {
 
 const row = r => ({
   id: Number(r.id), at: r.at, kind: r.kind, side: r.side,
-  length_cm: r.length_cm == null ? null : Number(r.length_cm), note: r.note || null,
+  length_cm: r.length_cm == null ? null : Number(r.length_cm), reason: r.reason || null, note: r.note || null,
 });
+
+const REASONS = ['pulled', 'tape', 'aged', 'other'];
 
 // Checks and normalizes a body; partial for PATCH.
 function clean(b, partial) {
@@ -102,6 +106,10 @@ function clean(b, partial) {
       out.length_cm = Math.round(n * 10) / 10;
     }
   }
+  if (b.reason !== undefined) {
+    if (b.reason !== null && !REASONS.includes(b.reason)) return { error: 'reason must be pulled, tape, aged or other' };
+    out.reason = b.reason;
+  }
   if (b.note !== undefined) out.note = b.note ? String(b.note).slice(0, 500) : null;
   return { out };
 }
@@ -124,8 +132,8 @@ router.post('/events', wrap(async (req, res) => {
   const { out, error } = clean(req.body || {}, false);
   if (error) return res.status(400).json({ error });
   const { rows } = await pool.query(
-    'INSERT INTO taratube_events (at, kind, side, length_cm, note) VALUES ($1,$2,$3,$4,$5) RETURNING *',
-    [out.at, out.kind, out.side, out.length_cm ?? null, out.note ?? null]);
+    'INSERT INTO taratube_events (at, kind, side, reason, length_cm, note) VALUES ($1,$2,$3,$4,$5,$6) RETURNING *',
+    [out.at, out.kind, out.side, out.reason ?? null, out.length_cm ?? null, out.note ?? null]);
   res.status(201).json({ event: row(rows[0]) });
 }));
 
