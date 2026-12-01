@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="tt-base" content="{{BASE}}">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#fff7f0" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#1a1430" media="(prefers-color-scheme: dark)">
+<link rel="icon" href="{{BASE}}/icon.svg" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@400..700&family=Nunito:wght@400..800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="{{BASE}}/app.css">
+<title>You're invited · {{APP_NAME}}</title>
+</head>
+<body data-page="join">
+<main class="auth">
+  <span data-star></span>
+  <h1>{{BRAND}}</h1>
+  <div class="card" style="text-align:center">
+    <p id="status" style="font-weight:700;margin:0 0 14px">Checking your invite…</p>
+    <button class="big-btn full" id="joinBtn" type="button" hidden>Join</button>
+    <a class="big-btn full" id="signinBtn" href="{{BASE}}/login" hidden style="text-decoration:none">Sign in or create an account</a>
+    <p class="msg err" id="msg" role="alert"></p>
+  </div>
+</main>
+<script src="{{BASE}}/js/tt.js"></script>
+<script src="{{BASE}}/js/auth-pages.js"></script>
+</body>
+</html>

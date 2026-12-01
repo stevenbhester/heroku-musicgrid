@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="tt-base" content="{{BASE}}">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#fff7f0" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#1a1430" media="(prefers-color-scheme: dark)">
+<link rel="icon" href="{{BASE}}/icon.svg" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@400..700&family=Nunito:wght@400..800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="{{BASE}}/app.css">
+<title>Privacy · {{APP_NAME}}</title>
+<style>.auth { text-align: left; } .auth h2 { font: 600 20px/1.2 var(--display); margin: 22px 0 6px; } .auth p, .auth li { line-height: 1.55; }</style>
+</head>
+<body>
+<main class="auth">
+  <p><a class="pill-btn" href="{{BASE}}/">← Back</a></p>
+  <h1>Privacy</h1>
+  <p><b>Draft: review before launch.</b> {{APP_NAME}} keeps a log of your child's NG tube placements so you and the people you invite can see it. That's all it's for.</p>
+  <h2>What we store</h2>
+  <ul><li>Your email, first name, and either a securely hashed password or the ID that Google or Facebook gives us. We never see your Google or Facebook password.</li>
+  <li>The child names you enter (a nickname is fine) and each log entry: time, new or same tube, side, length, notes, and who logged it.</li></ul>
+  <h2>Who can see it</h2>
+  <p>Only you and the people you invite to a child. We don't sell data, show ads, or share it with anyone else, except the services that run the app (hosting, database, and email delivery).</p>
+  <h2>Your controls</h2>
+  <p>In Settings you can download everything as a file, remove people, delete a child and all their entries, or delete your account.</p>
+  <h2>Not medical advice</h2>
+  <p>{{APP_NAME}} is a personal notebook. It doesn't give medical advice. Always follow your care team.</p>
+</main>
+</body>
+</html>

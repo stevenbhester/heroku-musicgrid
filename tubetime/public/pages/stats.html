@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="tt-base" content="{{BASE}}">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#fff7f0" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#1a1430" media="(prefers-color-scheme: dark)">
+<title>{{APP_NAME}} stats</title>
+<link rel="icon" href="{{BASE}}/icon.svg" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@400..700&family=Nunito:wght@400..800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="{{BASE}}/app.css">
+<style>
+  .wrap { padding-bottom: 60px; }
+  .tiles { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-bottom: 14px; }
+  .tile { margin: 0; padding: 14px; }
+  .tile .v { font: 600 28px/1.05 var(--display); letter-spacing: -.02em; }
+  .tile .v small { font-size: .55em; color: var(--muted); font-weight: 500; margin: 0 2px; }
+  .tile .d { font-size: 12.5px; color: var(--muted); font-weight: 600; margin-top: 4px; }
+  .tile.pink .v { color: var(--blush-deep); }
+  .tile.lilac .v { color: var(--lilac-deep); }
+  .tile.wide { grid-column: span 2; }
+  .vs { display: flex; gap: 6px; align-items: baseline; flex-wrap: wrap; }
+
+  h2.sec { font: 600 21px/1.1 var(--display); margin: 22px 4px 10px; display: flex; align-items: center; gap: 8px; }
+  h2.sec::before { content: "✦"; color: var(--sun); font-size: 16px; }
+
+  .records { list-style: none; margin: 0; padding: 0; }
+  .records li { display: flex; align-items: center; gap: 12px; padding: 12px 0; border-top: 1px solid var(--line); }
+  .records li:first-child { border-top: 0; padding-top: 2px; }
+  .records .ic { width: 40px; height: 40px; flex: none; border-radius: 14px; display: grid; place-items: center; font-size: 19px; background: var(--surface-2); }
+  .records .ic.pink { background: var(--blush-soft); }
+  .records .ic.lilac { background: var(--lilac-soft); }
+  .records .ic.sun { background: color-mix(in srgb, var(--sun) 35%, var(--surface)); }
+  .records .k { flex: 1; font-weight: 700; }
+  .records .k small { display: block; font-weight: 600; color: var(--muted); font-size: 12.5px; }
+  .records .val { font: 600 19px/1 var(--display); text-align: right; white-space: nowrap; }
+
+  .split { display: flex; height: 40px; border-radius: 14px; overflow: hidden; gap: 2px; margin: 4px 0 8px; }
+  .split div { display: flex; align-items: center; justify-content: center; font: 600 15px/1 var(--display); color: var(--on-accent); min-width: 44px; }
+  .split .l { background: var(--blush); }
+  .split .r { background: var(--lilac); }
+  .split-key { display: flex; justify-content: space-between; font-size: 13px; color: var(--muted); font-weight: 700; }
+
+  .chart { display: flex; align-items: flex-end; gap: 4px; height: 130px; padding-top: 8px; }
+  .chart .col { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: flex-end; height: 100%; gap: 6px; cursor: pointer; border-radius: 8px; }
+  .chart .bar { width: 100%; max-width: 30px; background: var(--blush); border-radius: 6px 6px 2px 2px; min-height: 2px; transition: opacity .15s; }
+  .chart.lilac .bar { background: var(--lilac); }
+  .chart .bar.zero { background: var(--line); }
+  .chart .col.dim .bar { opacity: .4; }
+  .chart .x { font-size: 10.5px; color: var(--muted); font-weight: 700; white-space: nowrap; height: 13px; }
+  .chart-read { font-size: 14px; font-weight: 700; color: var(--muted); margin-top: 10px; min-height: 20px; }
+  .chart-read b { color: var(--ink); }
+  .base { border-top: 1px solid var(--line); margin-top: -19px; margin-bottom: 19px; }
+
+  .log-day { font: 700 12px/1 var(--body); text-transform: uppercase; letter-spacing: .08em; color: var(--muted); margin: 16px 4px 8px; }
+  .log { list-style: none; margin: 0; padding: 0; }
+  .log li button {
+    width: 100%; display: flex; align-items: center; gap: 10px; text-align: left;
+    border: 0; background: var(--surface); border-radius: 16px; padding: 12px 14px; margin-bottom: 8px;
+    border: 1px solid var(--line);
+  }
+  .log .tm { font: 600 18px/1 var(--display); min-width: 78px; }
+  .log .mid { flex: 1; font-size: 14px; font-weight: 700; }
+  .log .mid small { display: block; color: var(--muted); font-weight: 600; font-size: 12.5px; margin-top: 2px; }
+  .log .gap { font-size: 12.5px; color: var(--muted); font-weight: 700; text-align: right; }
+  .empty { text-align: center; padding: 40px 10px; color: var(--muted); font-weight: 700; }
+  .empty .star { width: 48px; height: 48px; color: var(--sun); }
+
+  .sheet .f { margin-bottom: 14px; }
+  .sheet input[type=datetime-local], .sheet input[type=number], .sheet input[type=text] {
+    width: 100%; border: 2px solid var(--line); background: var(--surface-2); border-radius: 14px; padding: 12px 14px; font-size: 17px;
+  }
+  .sheet .seg2 { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .sheet .seg2 button { border: 2px solid var(--line); background: var(--surface); border-radius: 14px; min-height: 48px; font: 600 17px/1 var(--display); }
+  .sheet .seg2 button[aria-pressed="true"] { border-color: var(--blush); background: var(--blush-soft); }
+  .sheet .actions { display: grid; grid-template-columns: auto 1fr; gap: 10px; margin-top: 6px; }
+  .sheet .del { border: 0; background: var(--surface-2); color: var(--blush-deep); border-radius: 18px; padding: 0 18px; font-weight: 800; min-height: 56px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header class="top">
+    <div class="brand">
+      <span data-star></span>
+      <div><a href="{{BASE}}/" class="h1" style="font:600 28px/1 var(--display);color:inherit;text-decoration:none">{{BRAND}}</a><button class="child-btn" id="childBtn" type="button"><span id="childName">stats &amp; records</span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg></button></div>
+    </div>
+    <a class="pill-btn" href="{{BASE}}/">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>Log</a>
+  </header>
+
+  <p class="err-line" id="loadErr" hidden></p>
+  <div id="main"><div class="empty">Loading…</div></div>
+</div>
+
+<div class="sheet-bg" id="sheetBg"></div>
+<form class="sheet" id="sheet" aria-hidden="true">
+  <div class="grab"></div>
+  <h3>Edit entry</h3>
+  <div class="f"><p class="label">When</p><input type="datetime-local" name="at" required></div>
+  <div class="f"><p class="label">Tube</p><div class="seg2" data-field="kind"><button type="button" data-v="new">New tube</button><button type="button" data-v="same">Same tube</button></div></div>
+  <div class="f"><p class="label">Side</p><div class="seg2" data-field="side"><button type="button" data-v="L">Left</button><button type="button" data-v="R">Right</button></div></div>
+  <div class="f" style="display:grid;grid-template-columns:1fr 1.6fr;gap:10px">
+    <div><p class="label">Length (cm)</p><input type="number" name="len" step="0.5" min="0" max="100" inputmode="decimal" placeholder="—"></div>
+    <div><p class="label">Note</p><input type="text" name="note" maxlength="500" placeholder="optional"></div>
+  </div>
+  <div class="actions"><button type="button" class="del" id="delBtn">Delete</button><button class="big-btn" type="submit">Save</button></div>
+</form>
+
+<script src="{{BASE}}/js/tt.js"></script>
+<script src="{{BASE}}/js/stats.js"></script>
+</body>
+</html>
