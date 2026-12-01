@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="tt-base" content="{{BASE}}">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#fff7f0" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#1a1430" media="(prefers-color-scheme: dark)">
+<link rel="icon" href="{{BASE}}/icon.svg" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@400..700&family=Nunito:wght@400..800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="{{BASE}}/app.css">
+<meta name="description" content="A gentle NG tube log for parents and carers.">
+<title>Sign in · {{APP_NAME}}</title>
+</head>
+<body data-page="login">
+<main class="auth">
+  <span data-star></span>
+  <h1>{{BRAND}}</h1>
+  <p class="tag">A gentle NG tube log for parents and carers.</p>
+  <p class="err-line" id="topErr" hidden></p>
+  <div class="card">
+    <div id="sso" hidden>
+      <a class="sso" id="google" href="{{BASE}}/auth/google" hidden><svg viewBox="0 0 24 24"><path fill="#4285F4" d="M22.5 12.3c0-.8-.1-1.5-.2-2.3H12v4.3h5.9a5 5 0 0 1-2.2 3.3v2.7h3.6c2-1.9 3.2-4.7 3.2-8z"/><path fill="#34A853" d="M12 23c3 0 5.5-1 7.3-2.7l-3.6-2.7c-1 .7-2.2 1-3.7 1-2.9 0-5.3-1.9-6.2-4.5H2.1v2.8A11 11 0 0 0 12 23z"/><path fill="#FBBC05" d="M5.8 14.1a6.6 6.6 0 0 1 0-4.2V7.1H2.1a11 11 0 0 0 0 9.8z"/><path fill="#EA4335" d="M12 5.4c1.6 0 3 .6 4.1 1.6l3.1-3.1A11 11 0 0 0 2.1 7.1l3.7 2.8C6.7 7.3 9.1 5.4 12 5.4z"/></svg>Continue with Google</a>
+      <a class="sso" id="facebook" href="{{BASE}}/auth/facebook" hidden><svg viewBox="0 0 24 24"><path fill="#1877F2" d="M24 12a12 12 0 1 0-13.9 11.9v-8.4h-3V12h3V9.4c0-3 1.8-4.7 4.5-4.7 1.3 0 2.7.2 2.7.2v3h-1.5c-1.5 0-2 .9-2 1.9V12h3.3l-.5 3.5h-2.8v8.4A12 12 0 0 0 24 12z"/></svg>Continue with Facebook</a>
+      <p class="or">or use email</p>
+    </div>
+    <div class="tabs" role="tablist">
+      <button type="button" role="tab" data-mode="login" aria-selected="true">Sign in</button>
+      <button type="button" role="tab" data-mode="signup" aria-selected="false">Create account</button>
+    </div>
+    <form id="form" novalidate>
+      <label class="field" id="nameField" hidden><span>Your first name</span><input class="input" name="name" autocomplete="given-name" maxlength="80"></label>
+      <label class="field"><span>Email</span><input class="input" name="email" type="email" autocomplete="email" required inputmode="email" autocapitalize="off"></label>
+      <label class="field" id="pwField"><span id="pwLabel">Password</span><input class="input" name="password" type="password" autocomplete="current-password" required minlength="10"></label>
+      <button class="big-btn full" type="submit" id="submit">Sign in</button>
+      <p class="msg" id="msg" role="alert"></p>
+      <button type="button" class="link-btn" id="forgotBtn">Forgot your password?</button>
+      <button type="button" class="link-btn" id="backBtn" hidden>Back to sign in</button>
+    </form>
+  </div>
+  <p class="fine">By continuing you agree to how we handle your data: <a href="{{BASE}}/privacy">privacy</a>.</p>
+</main>
+<script src="{{BASE}}/js/tt.js"></script>
+<script src="{{BASE}}/js/auth-pages.js"></script>
+</body>
+</html>

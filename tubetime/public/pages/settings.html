@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="tt-base" content="{{BASE}}">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#fff7f0" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#1a1430" media="(prefers-color-scheme: dark)">
+<link rel="icon" href="{{BASE}}/icon.svg" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@400..700&family=Nunito:wght@400..800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="{{BASE}}/app.css">
+<title>Settings · {{APP_NAME}}</title>
+<style>
+  .wrap { padding-bottom: 60px; }
+  h2.sec { font: 600 21px/1.1 var(--display); margin: 22px 4px 10px; display: flex; align-items: center; gap: 8px; }
+  h2.sec::before { content: "✦"; color: var(--sun); font-size: 16px; }
+  .kid h3 { font: 600 22px/1.1 var(--display); margin: 0; flex: 1; }
+  .kid-head { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; }
+  .role { font: 700 12px/1 var(--body); color: var(--muted); background: var(--surface-2); border-radius: 999px; padding: 5px 9px; }
+  .people { list-style: none; margin: 0 0 12px; padding: 0; }
+  .people li { display: flex; align-items: center; gap: 10px; padding: 10px 0; border-top: 1px solid var(--line); font-weight: 700; }
+  .people li:first-child { border-top: 0; }
+  .people .who { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+  .people small { display: block; color: var(--muted); font-weight: 600; font-size: 12.5px; }
+  .row-btns { display: flex; flex-wrap: wrap; gap: 8px; }
+  .soft { border: 0; background: var(--surface-2); color: var(--ink); border-radius: 14px; padding: 10px 14px; font-weight: 800; font-size: 14px; min-height: 44px; }
+  .soft.danger { color: var(--blush-deep); }
+  .soft.small { min-height: 36px; padding: 6px 10px; font-size: 13px; }
+  .invite-box { margin-top: 12px; background: var(--lilac-soft); border-radius: 16px; padding: 12px; font-size: 14px; font-weight: 600; }
+  .invite-box input { width: 100%; margin: 8px 0; font-size: 14px; }
+  .inline-form { display: flex; gap: 8px; }
+  .inline-form .input { flex: 1; min-width: 0; }
+  .acct p { margin: 0 0 12px; font-weight: 600; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header class="top">
+    <a class="brand" href="{{BASE}}/"><span data-star></span><div><span class="h1">{{BRAND}}</span><small>settings</small></div></a>
+    <a class="pill-btn" href="{{BASE}}/">Done</a>
+  </header>
+  <p class="err-line" id="loadErr" hidden></p>
+
+  <h2 class="sec">Children</h2>
+  <div id="kids"></div>
+  <form class="card inline-form" id="addKid">
+    <input class="input" name="name" placeholder="Add a child (first name)" maxlength="40" required autocomplete="off" aria-label="Child's name">
+    <button class="big-btn" type="submit" style="min-height:52px;padding:0 18px;font-size:17px">Add</button>
+  </form>
+
+  <h2 class="sec">Your account</h2>
+  <section class="card acct">
+    <p id="acctWho"></p>
+    <form id="pwForm">
+      <p class="label" id="pwTitle">Password</p>
+      <input type="email" name="username" autocomplete="username" hidden>
+      <label class="field" id="curField"><span>Current password</span><input class="input" name="current" type="password" autocomplete="current-password"></label>
+      <label class="field"><span>New password (10+ characters)</span><input class="input" name="password" type="password" autocomplete="new-password" required minlength="10"></label>
+      <button class="soft" type="submit">Save password</button>
+    </form>
+  </section>
+  <section class="card">
+    <div class="row-btns">
+      <a class="soft" href="{{BASE}}/api/export" download style="text-decoration:none;display:inline-flex;align-items:center">Download my data</a>
+      <button class="soft" id="logout" type="button">Sign out</button>
+      <button class="soft" id="logoutAll" type="button">Sign out everywhere</button>
+      <button class="soft danger" id="delAcct" type="button">Delete account</button>
+    </div>
+    <p class="fine"><a href="{{BASE}}/privacy">Privacy</a></p>
+  </section>
+</div>
+<script src="{{BASE}}/js/tt.js"></script>
+<script src="{{BASE}}/js/settings.js"></script>
+</body>
+</html>
