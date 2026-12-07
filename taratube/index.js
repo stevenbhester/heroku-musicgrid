@@ -7,7 +7,7 @@
 //
 //   GET    /tt/events        all placements, oldest first
 //   POST   /tt/events        { at, kind: 'new'|'same', side: 'L'|'R', reason?, length_cm?, note? }
-//                             reason: 'pulled' | 'tape' | 'aged' | 'other'
+//                             reason: one or more of pulled, tape, aged, other, joined by commas ("pulled,aged")
 //   PATCH  /tt/events/:id    any of the same fields
 //   DELETE /tt/events/:id
 //   GET    /tt/check         200 when the passcode is right
@@ -116,8 +116,10 @@ function clean(b, partial) {
     }
   }
   if (b.reason !== undefined) {
-    if (b.reason !== null && !REASONS.includes(b.reason)) return { error: 'reason must be pulled, tape, aged or other' };
-    out.reason = b.reason;
+    // Several reasons can apply at once (she pulled it out, and it was due anyway). Stored in a fixed order.
+    const picked = b.reason === null ? [] : String(Array.isArray(b.reason) ? b.reason.join(',') : b.reason).split(',').map(x => x.trim()).filter(Boolean);
+    if (picked.some(x => !REASONS.includes(x))) return { error: 'reason must be pulled, tape, aged or other' };
+    out.reason = REASONS.filter(x => picked.includes(x)).join(',') || null;
   }
   if (b.note !== undefined) out.note = b.note ? String(b.note).slice(0, 500) : null;
   return { out };
