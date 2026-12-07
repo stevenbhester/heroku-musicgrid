@@ -10,6 +10,9 @@ function lobbyList() {
     .sort((a, b) => (a.phase === 'lobby' ? 0 : 1) - (b.phase === 'lobby' ? 0 : 1)).slice(0, 40);
 }
 
+// Is a game with this code still around? (The home screen asks before offering "Rejoin".)
+function lobbyOpen(code) { return lobbies.has(String(code || '').toUpperCase()); }
+
 // Only takes upgrade requests for `path`; any other upgrade on the server is left alone.
 function attach(server, path) {
   const wss = new WebSocketServer({ noServer: true, maxPayload: 4096 });
@@ -100,4 +103,4 @@ function attach(server, path) {
   return wss;
 }
 
-module.exports = { attach, lobbyList, ALLOWED_ORIGINS };
+module.exports = { attach, lobbyList, lobbyOpen, ALLOWED_ORIGINS };
