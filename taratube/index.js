@@ -11,6 +11,11 @@
 //   PATCH  /tt/events/:id    any of the same fields
 //   DELETE /tt/events/:id
 //   GET    /tt/check         200 when the passcode is right
+//
+// Graduation is the moment Tara was done with tubes for good ("Operation Tube-Free" on the site).
+// It is one saved timestamp. GET /tt/events returns it as `graduation` ({ at } or null).
+//   POST   /tt/graduation    { at }  sets it; the first press wins and later ones get that time back
+//   DELETE /tt/graduation    clears it, if she needs a tube again
 
 const express = require('express');
 const cors = require('cors');
@@ -40,6 +45,10 @@ function schema() {
         created_at TIMESTAMPTZ NOT NULL DEFAULT now())`)
       .then(() => pool.query('CREATE INDEX IF NOT EXISTS taratube_events_at ON taratube_events (at)'))
       .then(() => pool.query('ALTER TABLE taratube_events ADD COLUMN IF NOT EXISTS reason TEXT'))
+      .then(() => pool.query(`CREATE TABLE IF NOT EXISTS taratube_meta (
+        key TEXT PRIMARY KEY,
+        value JSONB NOT NULL,
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT now())`))
       .catch(e => { ready = null; throw e; });
   }
   return ready;
@@ -123,9 +132,33 @@ router.param('id', (req, res, next, id) => (/^\d{1,15}$/.test(id) ? next() : res
 
 router.get('/check', (req, res) => res.json({ ok: true }));
 
+async function graduation() {
+  const { rows } = await pool.query("SELECT value FROM taratube_meta WHERE key = 'graduation'");
+  return rows.length && rows[0].value && rows[0].value.at ? { at: rows[0].value.at } : null;
+}
+
 router.get('/events', wrap(async (req, res) => {
-  const { rows } = await pool.query('SELECT * FROM taratube_events ORDER BY at, id');
-  res.json({ events: rows.map(row) });
+  const [{ rows }, grad] = await Promise.all([
+    pool.query('SELECT * FROM taratube_events ORDER BY at, id'),
+    graduation(),
+  ]);
+  res.json({ events: rows.map(row), graduation: grad });
+}));
+
+router.post('/graduation', wrap(async (req, res) => {
+  const raw = (req.body || {}).at;
+  const t = raw === undefined ? new Date() : new Date(raw);
+  if (isNaN(t)) return res.status(400).json({ error: 'at must be a date' });
+  if (t.getTime() > Date.now() + 10 * 60e3) return res.status(400).json({ error: 'at is in the future' });
+  await pool.query(
+    "INSERT INTO taratube_meta (key, value) VALUES ('graduation', $1::jsonb) ON CONFLICT (key) DO NOTHING",
+    [JSON.stringify({ at: t.toISOString() })]);
+  res.json({ graduation: await graduation() });
+}));
+
+router.delete('/graduation', wrap(async (req, res) => {
+  await pool.query("DELETE FROM taratube_meta WHERE key = 'graduation'");
+  res.json({ ok: true });
 }));
 
 router.post('/events', wrap(async (req, res) => {
