@@ -3,7 +3,9 @@
 //
 //   POST /daily                one player's day (see readResult) -> 201 { ok } (or 200 if it changed nothing)
 //                              One result per device per day: a later one replaces it, except that a
-//                              solve is never replaced by a miss.
+//                              solve is never replaced by a miss, nor a finished day by one still open.
+//                              `open: true` is a day that's been started and isn't over (sent with its first
+//                              try): it says the player showed up, and is left out of the day's numbers.
 //   GET  /daily/stats?day=YYYY-MM-DD
 //                              -> { day, players, solved, scoreAvg, scores, secs, tries, badges }
 //                              scores: solvers by score, in tens ({"150": 12} is 150-159)
@@ -11,6 +13,11 @@
 //                              tries: solvers by tries taken ({"1": n, ... "6": n})
 //                              badges: how many solvers earned each badge
 //                              Worked out at most once a minute per day.
+//
+// Streaks (streaks(), for the admin stats page: GET /testers carries them) follow the game's rule: a solved
+// day adds one; a day played and not solved keeps the streak where it was; a day with nothing ends it,
+// unless a streak freeze covers it. Phones that count their own (build 40 on) send streak, best and freezes
+// with each result, and those are believed.
 //
 // Nothing here says who a player is: `device` is a random id the game made up. No address is kept.
 // Kept in Postgres when there's a database, in memory otherwise (tests; a restart forgets them).
@@ -42,11 +49,18 @@ function readResult(body) {
   if (!Array.isArray(badges) || badges.length > 24 || badges.some((b) => typeof b !== 'string' || !BADGE.test(b))) {
     throw new BadResult('badges must be a short list of names.');
   }
+  if (body.open !== undefined && typeof body.open !== 'boolean') throw new BadResult('open must be true or false.');
+  // The phone's own count (optional: builds before 40 don't send them).
+  const own = (field, hi) => (body[field] === undefined || body[field] === null ? null : int(body, field, 0, hi));
   return {
     device: body.device,
     day: body.day,
     version: body.version,
     solved: body.solved,
+    open: body.open === true && !body.solved,
+    streak: own('streak', 100000),
+    best: own('best', 100000),
+    freezes: own('freezes', 20),
     score: int(body, 'score', 0, 10000),
     secs: Math.round(secs * 10) / 10,
     tries: int(body, 'tries', 1, 20),
@@ -60,6 +74,8 @@ function readResult(body) {
 function summarize(day, rows) {
   const out = { day, players: rows.length, solved: 0, scoreAvg: 0, scores: {}, secs: {}, tries: {}, badges: {} };
   let total = 0;
+  rows = rows.filter((r) => !r.open); // (started, not over: not one of the day's players yet)
+  out.players = rows.length;
   for (const r of rows) {
     if (!r.solved) continue;
     out.solved += 1;
@@ -76,6 +92,82 @@ function summarize(day, rows) {
   return out;
 }
 
+const DAY_MS = 86_400_000;
+const dayNumber = (day) => Math.round(Date.parse(`${day}T00:00:00Z`) / DAY_MS);
+const dayName = (n) => new Date(n * DAY_MS).toISOString().slice(0, 10);
+
+// One phone's streak from its rows (any order), as of `today` (YYYY-MM-DD, the server's day):
+// { streak, best, freezes, played, solved, last, today, week }.
+//   today: how its latest day stands, if that's today or yesterday here ('solved', 'missed', 'playing'),
+//          else '' (not played yet, or away). A phone's day can run up to a day behind the server's, so a
+//          day isn't counted as missed until the one after it is over here too.
+//   week:  the seven days to today, oldest first: 's' solved, 'x' played and not solved, 'p' still playing,
+//          'f' a freeze covered it, '-' nothing.
+function streakOf(rows, today) {
+  const byDay = new Map(rows.map((r) => [dayNumber(r.day), r]));
+  const days = [...byDay.keys()].sort((a, b) => a - b);
+  const now = dayNumber(today);
+  const frozen = new Set();
+  let streak = 0;
+  let best = 0;
+  let freezes = 0;
+  let solved = 0;
+  // Days gone by with nothing on them, from `from` to `to`: freezes cover them if there are enough for all.
+  const gap = (from, to) => {
+    const n = to - from + 1;
+    if (n <= 0) return;
+    if (streak > 0 && freezes >= n) {
+      freezes -= n;
+      for (let d = from; d <= to; d += 1) frozen.add(d);
+    } else {
+      streak = 0;
+    }
+  };
+  let prev = null;
+  for (const d of days) {
+    const r = byDay.get(d);
+    if (prev !== null) gap(prev + 1, d - 1);
+    if (r.solved) {
+      solved += 1;
+      streak += 1;
+      if (Number.isInteger(r.streak)) streak = r.streak;
+    }
+    if (Number.isInteger(r.freezes)) freezes = r.freezes;
+    best = Math.max(best, streak, Number.isInteger(r.best) ? r.best : 0);
+    prev = d;
+  }
+  if (prev !== null) gap(prev + 1, now - 2);
+  const last = prev === null ? null : byDay.get(prev);
+  const state = (r) => (r.solved ? 'solved' : r.open ? 'playing' : 'missed');
+  const week = [];
+  for (let d = now - 6; d <= now; d += 1) {
+    const r = byDay.get(d);
+    week.push(r ? { solved: 's', playing: 'p', missed: 'x' }[state(r)] : frozen.has(d) ? 'f' : '-');
+  }
+  return {
+    streak,
+    best,
+    freezes,
+    played: days.length,
+    solved,
+    last: last ? last.day : '',
+    today: last && prev >= now - 1 ? state(last) : '',
+    week: week.join(''),
+  };
+}
+
+// Every phone's streak: { device: streakOf }.
+function streaks(rows, today) {
+  const by = new Map();
+  for (const r of rows) {
+    if (!by.has(r.device)) by.set(r.device, []);
+    by.get(r.device).push(r);
+  }
+  const out = {};
+  for (const [device, list] of by) out[device] = streakOf(list, today);
+  return out;
+}
+
 function createMemoryStore() {
   const rows = new Map();
   return {
@@ -85,11 +177,15 @@ function createMemoryStore() {
       const key = `${r.device}|${r.day}`;
       const had = rows.get(key);
       if (had && had.solved && !r.solved) return false;
+      if (had && !had.open && r.open) return false;
       rows.set(key, { ...r });
       return true;
     },
     async day(day) {
       return [...rows.values()].filter((r) => r.day === day);
+    },
+    async all() {
+      return [...rows.values()];
     },
   };
 }
@@ -115,23 +211,32 @@ function createPgStore({ pool, url }) {
           tiles INTEGER NOT NULL DEFAULT 0, undos INTEGER NOT NULL DEFAULT 0, badges JSONB NOT NULL DEFAULT '[]',
           received_at TIMESTAMPTZ NOT NULL DEFAULT now(), PRIMARY KEY (device, day))`);
         await pool.query('CREATE INDEX IF NOT EXISTS lm_daily_results_day ON lm_daily_results (day)');
+        // (Added with streaks: a day still open, and the phone's own streak, best and freezes.)
+        await pool.query(`ALTER TABLE lm_daily_results ADD COLUMN IF NOT EXISTS open BOOLEAN NOT NULL DEFAULT false,
+          ADD COLUMN IF NOT EXISTS streak INTEGER, ADD COLUMN IF NOT EXISTS best INTEGER, ADD COLUMN IF NOT EXISTS freezes SMALLINT`);
       })().catch((err) => { made = null; throw err; });
       return made;
     },
     async put(r) {
       const res = await pool.query(
-        `INSERT INTO lm_daily_results (device, day, version, solved, score, secs, tries, tiles, undos, badges)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+        `INSERT INTO lm_daily_results (device, day, version, solved, score, secs, tries, tiles, undos, badges, open, streak, best, freezes)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
          ON CONFLICT (device, day) DO UPDATE SET version = EXCLUDED.version, solved = EXCLUDED.solved,
            score = EXCLUDED.score, secs = EXCLUDED.secs, tries = EXCLUDED.tries, tiles = EXCLUDED.tiles,
-           undos = EXCLUDED.undos, badges = EXCLUDED.badges, received_at = now()
-         WHERE NOT lm_daily_results.solved OR EXCLUDED.solved`,
-        [r.device, r.day, r.version, r.solved, r.score, r.secs, r.tries, r.tiles, r.undos, JSON.stringify(r.badges)]);
+           undos = EXCLUDED.undos, badges = EXCLUDED.badges, open = EXCLUDED.open, streak = EXCLUDED.streak,
+           best = EXCLUDED.best, freezes = EXCLUDED.freezes, received_at = now()
+         WHERE (NOT lm_daily_results.solved OR EXCLUDED.solved) AND (lm_daily_results.open OR NOT EXCLUDED.open)`,
+        [r.device, r.day, r.version, r.solved, r.score, r.secs, r.tries, r.tiles, r.undos, JSON.stringify(r.badges),
+          r.open, r.streak, r.best, r.freezes]);
       return res.rowCount === 1;
     },
     async day(day) {
       const res = await pool.query(
-        'SELECT solved, score, secs, tries, badges FROM lm_daily_results WHERE day = $1', [day]);
+        'SELECT solved, open, score, secs, tries, badges FROM lm_daily_results WHERE day = $1', [day]);
+      return res.rows;
+    },
+    async all() {
+      const res = await pool.query('SELECT device, day, solved, open, streak, best, freezes FROM lm_daily_results');
       return res.rows;
     },
   };
@@ -157,7 +262,12 @@ function createDaily({ store, now = () => Date.now() }) {
       cache.set(day, { at: now(), body });
       return { status: 200, body };
     },
+    // Every phone's streak as of today ({ device: {...} }: streaks), for the admin stats page.
+    async everyone() {
+      await store.ready();
+      return streaks(await store.all(), new Date(now()).toISOString().slice(0, 10));
+    },
   };
 }
 
-module.exports = { createDaily, createMemoryStore, createPgStore, readResult, summarize, BadResult };
+module.exports = { createDaily, createMemoryStore, createPgStore, readResult, summarize, streakOf, streaks, BadResult };

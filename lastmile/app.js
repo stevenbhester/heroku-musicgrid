@@ -136,7 +136,17 @@ function createApp(cfg) {
     }
     return records;
   };
-  app.get('/testers', readerCors, keyTries, adminOnly, ratingsRoute(async () => ({ status: 200, body: { testers: skill.everyone(await allRecords()), bots: skill.BOTS, botJobs: skill.BOT_JOBS } })));
+  // (With each phone's daily streak, { device: {...} }, from the daily results: daily.js, streaks.)
+  const dailyStreaks = async () => {
+    try {
+      // (Phones by the first 8 characters of their id, as the page shows them and skill.everyone names them.)
+      return days ? Object.fromEntries(Object.entries(await days.everyone()).map(([device, v]) => [device.slice(0, 8), v])) : {};
+    } catch (err) {
+      console.error(`[lm daily] streaks: ${err.message}`);
+      return {};
+    }
+  };
+  app.get('/testers', readerCors, keyTries, adminOnly, ratingsRoute(async () => ({ status: 200, body: { testers: skill.everyone(await allRecords()), bots: skill.BOTS, botJobs: skill.BOT_JOBS, daily: await dailyStreaks() } })));
   app.post(
     '/me',
     limiter.limit({ name: 'me-hour', max: cfg.mePerIpHour || 60, windowMs: HOUR, error: 'Too many requests. Try again later.' }),
