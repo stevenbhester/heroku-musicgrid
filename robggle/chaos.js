@@ -16,10 +16,11 @@ const TYPES = {
   climb:     { weight: 0.8, warn: 3500, dur: 25000 },
   launch:    { weight: 0.8, warn: 3500, dur: 14000 },
   wordle:    { weight: 0.6, warn: 4000, dur: 40000 },
+  marathon:  { weight: 0.8, warn: 3500, dur: 30000 },
 };
 // Events that depend on each player's own words, so they sit out Pass the Pen (one pen, one list).
 // (G-ma's Wordle does run there: the whole team shares one set of clues.)
-const SOLO_ONLY = ['leak', 'climb', 'launch'];
+const SOLO_ONLY = ['leak', 'climb', 'launch', 'marathon'];
 // Nana's BaNanagrams scales with the board: more tiles to pull, more time and a bigger banana.
 const durFor = (type, size) => (type === 'banana' ? (4 + size * size) * 1000 : TYPES[type].dur);
 // Filling the banana takes half the board's tiles.
@@ -126,28 +127,62 @@ function dataFor(type, size, dur, dev) {
   return {};
 }
 
-function plan(timeSec, size, allowed) {
+// How much chaos the host asked for, 1 to 5. Level 4 is how the game has always played, and the default.
+//   1 "Just one": exactly one event a game.
+//   2, 3: fewer events than usual, so the calm stretches between them run longer.
+//   5 "Tons of chaos": events packed in until most of the round is chaos, with only short breathers.
+// The gaps stay random at every level.
+const LEVELS = {
+  1: { per: 0, start: QUIET_START, gap: GAP },
+  2: { per: 150, start: QUIET_START, gap: GAP },
+  3: { per: 100, start: QUIET_START, gap: GAP },
+  4: { per: 70, start: QUIET_START, gap: GAP },
+  5: { per: 0, start: 10000, gap: 4000, fill: 0.94 },
+};
+const DEFAULT_LEVEL = 4;
+
+function plan(timeSec, size, allowed, level = DEFAULT_LEVEL) {
+  const L = LEVELS[level] || LEVELS[DEFAULT_LEVEL];
   const kinds = Object.keys(TYPES).filter(t => !allowed || allowed.includes(t));
   if (!kinds.length) return [];
   const T = timeSec * 1000;
-  const window = T - QUIET_START - QUIET_END;
+  const window = T - L.start - QUIET_END;
   if (window < 20000) return [];
-  if (timeSec <= 60 && rnd() < 0.25) return []; // not every game gets chaos
-  let n = Math.round(timeSec / 70 + rnd() * 0.9 - 0.3);
-  n = Math.max(1, Math.min(6, n));
-  let pool = kinds.slice();
-  let chosen = [];
-  for (let i = 0; i < n; i++) {
-    if (!pool.length) pool = kinds.filter(t => kinds.length === 1 || !chosen.slice(-1).includes(t));
-    const t = pickWeighted(pool);
-    chosen.push(t);
-    pool = pool.filter(x => x !== t);
-  }
+  if (L.per && timeSec <= 60 && rnd() < 0.25) return []; // not every short game gets chaos
   const len = t => TYPES[t].warn + durFor(t, size);
-  // Drop the longest events until they all fit.
-  while (chosen.length && chosen.reduce((s, t) => s + len(t), 0) + GAP * (chosen.length - 1) > window) {
-    const longest = chosen.reduce((a, b) => (len(b) > len(a) ? b : a));
-    chosen.splice(chosen.indexOf(longest), 1);
+  let chosen = [];
+  if (L.fill) {
+    // Keep adding events (ones not used yet first, never the same one twice running) until no more fit.
+    let used = 0;
+    while (chosen.length < 14) {
+      const room = window * L.fill - used - (chosen.length ? L.gap : 0);
+      const fits = kinds.filter(t => len(t) <= room && (kinds.length === 1 || t !== chosen[chosen.length - 1]));
+      const fresh = fits.filter(t => !chosen.includes(t));
+      const pool = fresh.length ? fresh : fits;
+      if (!pool.length) break;
+      const t = pickWeighted(pool);
+      used += len(t) + (chosen.length ? L.gap : 0);
+      chosen.push(t);
+    }
+  } else {
+    const n = L.per ? Math.max(1, Math.min(6, Math.round(timeSec / L.per + rnd() * 0.9 - 0.3))) : 1;
+    let pool = kinds.slice();
+    for (let i = 0; i < n; i++) {
+      if (!pool.length) pool = kinds.filter(t => kinds.length === 1 || !chosen.slice(-1).includes(t));
+      const t = pickWeighted(pool);
+      chosen.push(t);
+      pool = pool.filter(x => x !== t);
+    }
+    // Drop the longest events until they all fit.
+    while (chosen.length && chosen.reduce((s, t) => s + len(t), 0) + L.gap * (chosen.length - 1) > window) {
+      const longest = chosen.reduce((a, b) => (len(b) > len(a) ? b : a));
+      chosen.splice(chosen.indexOf(longest), 1);
+    }
+  }
+  // A short round can be too small for the event that was picked: fall back to one that fits.
+  if (!chosen.length) {
+    const fits = kinds.filter(t => len(t) <= window);
+    if (fits.length) chosen.push(pickWeighted(fits));
   }
   // Shuffle, then spread the spare time randomly between events.
   chosen.sort(() => rnd() - 0.5);
@@ -157,16 +192,16 @@ function plan(timeSec, size, allowed) {
     const j = chosen.findIndex((t, k) => k > i && t !== chosen[i - 1] && (k + 1 >= chosen.length || chosen[k + 1] !== chosen[i]));
     if (j > 0) [chosen[i], chosen[j]] = [chosen[j], chosen[i]];
   }
-  const spare = window - chosen.reduce((s, t) => s + len(t), 0) - GAP * Math.max(0, chosen.length - 1);
+  const spare = window - chosen.reduce((s, t) => s + len(t), 0) - L.gap * Math.max(0, chosen.length - 1);
   // Uneven gaps: squaring the random cuts makes some lulls long and others short, so it never feels like a metronome.
   const cuts = Array.from({ length: chosen.length + 1 }, () => Math.pow(rnd(), 1.8) + 0.05);
   const cutSum = cuts.reduce((a, b) => a + b, 0) || 1;
-  let t = QUIET_START + (spare * cuts[0]) / cutSum;
+  let t = L.start + (spare * cuts[0]) / cutSum;
   return chosen.map((type, i) => {
     const spec = TYPES[type];
     const ev = { id: `${type}${i}`, type, warnAt: Math.round(t), at: Math.round(t + spec.warn), dur: durFor(type, size), data: {} };
     ev.data = dataFor(type, size, ev.dur);
-    t = ev.at + ev.dur + GAP + (spare * cuts[i + 1]) / cutSum;
+    t = ev.at + ev.dur + L.gap + (spare * cuts[i + 1]) / cutSum;
     return ev;
   });
 }
@@ -211,4 +246,4 @@ function wordleMarks(guess, target) {
   return marks;
 }
 
-module.exports = { wordleMarks, plan, forced, active, letterAt, monsterTile, TYPES, SOLO_ONLY };
+module.exports = { wordleMarks, plan, forced, active, letterAt, monsterTile, TYPES, SOLO_ONLY, LEVELS, DEFAULT_LEVEL };

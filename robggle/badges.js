@@ -94,6 +94,8 @@ function award(ctx) {
       const desc = n === 1 ? "Got G-ma's Wordle on the very first guess. Suspicious." : n === 2 ? "Got G-ma's Wordle in just 2 guesses" : n < 6 ? `Got G-ma's Wordle in ${n}, under six guesses` : `Got G-ma's Wordle in ${n}`;
       add(p.id, 500, { key: 'wordle', icon: 'wordle', tone: 'good', title, desc });
     }
+    // (The Marathon medal is that event's prize, so it always shows.)
+    if (s.marathonWin) add(p.id, 450, { key: 'marathon', icon: 'medal', tone: 'good', title: 'Marathon Medal', desc: `Longest word of Auntie JJ & Uncle T-Bone's Marathon: ${s.marathonWin} letters. Ring the bell!` });
     if (s.naughty) add(p.id, 64 + s.naughty * 4, { key: 'potty', icon: 'drop', tone: 'funny', title: 'Potty Mouth', desc: `${s.naughty} word${s.naughty === 1 ? '' : 's'} that owe${s.naughty === 1 ? 's' : ''} the swear jar` });
     if (s.launchWords >= 2) add(p.id, 44 + s.launchWords * 2, { key: 'houston', icon: 'launch', tone: 'good', title: 'Houston, No Problem', desc: `${s.launchWords} words while your ${String(s.launchLetter || '?').toUpperCase()}'s were in space` });
   }

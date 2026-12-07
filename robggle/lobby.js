@@ -73,11 +73,12 @@ class Lobby {
     this.alliances = new Map();
     this.hostId = null;
     this.phase = 'lobby';
-    this.settings = { size: 4, minLen: 3, time: 120, handicap: false, funAwards: false, noGuess: false, chaos: false, chaosTypes: Object.keys(chaos.TYPES), mode: 'versus', penTime: 45, dryTime: 15 };
+    this.settings = { size: 4, minLen: 3, time: 120, handicap: false, funAwards: false, noGuess: false, chaos: false, chaosLevel: chaos.DEFAULT_LEVEL, chaosTypes: Object.keys(chaos.TYPES), mode: 'versus', penTime: 45, dryTime: 15 };
     this.customWords = new Set(); // challenged words the family voted in
     this.kicked = new Set();      // devices the host removed: they can't come back to this lobby
     this.playedPairs = new Set(); // "a|b" device pairs already written down as having played together here
     this.revealSpeed = 1;
+    this.tvMusic = 100;           // the TV's music volume, 0 to 100: anyone in the game can change it
     this.round = null;
     this.roundNo = 0;
     this.lastResults = null;
@@ -365,6 +366,7 @@ class Lobby {
       noGuess: s.noGuess == null ? this.settings.noGuess : !!s.noGuess,
       funAwards: s.funAwards == null ? this.settings.funAwards : !!s.funAwards,
       chaos: s.chaos == null ? this.settings.chaos : !!s.chaos,
+      chaosLevel: clamp(s.chaosLevel, 1, 5, this.settings.chaosLevel),
       chaosTypes: this.settings.chaosTypes,
       mode: s.mode === 'coop' || s.mode === 'versus' ? s.mode : this.settings.mode,
       penTime: PEN_TIMES.includes(+s.penTime) ? +s.penTime : this.settings.penTime,
@@ -397,7 +399,7 @@ class Lobby {
     // G-ma's Wordle needs 5-letter words in play, and a few everyday ones on the board to hide.
     const fives = [...words.keys()].filter(w => w.length === 5 && common.has(w)).length;
     const okType = t => (!coop || !chaos.SOLO_ONLY.includes(t)) && (t !== 'wordle' || (minLen <= 5 && fives >= 4));
-    const plan = process.env.ROBGGLE_DEV && this.devForce ? chaos.forced(this.devForce, size) : this.settings.chaos ? chaos.plan(coop ? 300 : time, size, this.settings.chaosTypes.filter(okType)) : [];
+    const plan = process.env.ROBGGLE_DEV && this.devForce ? chaos.forced(this.devForce, size) : this.settings.chaos ? chaos.plan(coop ? 300 : time, size, this.settings.chaosTypes.filter(okType), this.settings.chaosLevel) : [];
     // Robbert Mode asks for 3-letter words, so they count while he's on even when the shortest word is longer.
     const threes = minLen > 3 && plan.some(e => e.type === 'robbert') ? [...solve(tiles, size, 3).keys()].filter(w => w.length === 3) : [];
     this.roundNo++;
@@ -411,7 +413,8 @@ class Lobby {
       found: new Map(),     // memberId -> Map(word -> { at, path, bonus, via, from })
       rejected: new Map(),  // memberId -> Map(word -> { path, challenged })
       stats: new Map(),     // memberId -> numbers the badges read
-      challenges: [],       // { id, w, path, by: [{ id, at, path }] }
+      challenges: [],       // { id, w, path, by: [{ id, at, path }] }: one per word, filed by whoever asked first
+      marathon: new Map(),  // Auntie JJ & Uncle T-Bone: event id -> { leader, len, at, done }
       banana: new Map(),    // memberId -> { removed: Set(tile), count }
       bananaSplit: [],
       climb: new Map(),     // Charlie: memberId -> how many times they've used each tile during his event
@@ -431,6 +434,7 @@ class Lobby {
     for (const e of this.round.chaos) {
       if (e.type === 'banana') this.later(() => this.bananaEnd(), this.round.startAt + e.at + e.dur - now);
       if (e.type === 'launch') this.later(() => this.launchStart(e), this.round.startAt + e.at - now);
+      if (e.type === 'marathon') this.later(() => this.marathonEnd(e), this.round.startAt + e.at + e.dur - now);
       if (e.type === 'wordle') {
         this.later(() => this.wordleStart(e), this.round.startAt + e.at - now);
         this.later(() => this.wordleEnd(e), this.round.startAt + e.at + e.dur - now);
@@ -528,9 +532,10 @@ class Lobby {
     return {
       t: 'round', no: r.no, tiles: r.tiles, size: r.size, minLen: r.minLen,
       startAt: r.startAt, endsAt: r.endsAt, salt: r.salt, hashes: r.hashes, total: r.words.size,
-      mine: [...mine].map(([w, x]) => ({ w, pts: points(w) + (x.bonus || 0), via: x.via, from: x.from })),
+      mine: [...mine].map(([w, x]) => ({ w, pts: points(w) + (x.bonus || 0) + (x.mara || 0), via: x.via, from: x.from })),
       allyWords,
-      rejected: [...(r.rejected.get(m.id) || new Map())].map(([w, x]) => ({ w, challenged: !!x.challenged })),
+      rejected: [...(r.rejected.get(m.id) || new Map())].map(([w, x]) => ({ w, challenged: !!x.challenged, shared: x.challenged === 'shared' ? this.challengerOf(w) : undefined })),
+      marathon: [...r.marathon].map(([eid, M]) => ({ eid, id: M.leader, len: M.len, done: !!M.done })),
       chaos: r.chaos,
       banana: b ? { removed: [...b.removed], count: b.count, done: !!b.done } : null,
       bananaCounts: this.bananaCounts(),
@@ -621,21 +626,39 @@ class Lobby {
       if (!r.rejected.has(m.id)) r.rejected.set(m.id, new Map());
       if (!r.rejected.get(m.id).has(w)) r.rejected.get(m.id).set(w, { path, at: ms });
       st.rejected++;
-      const used = [...r.rejected.get(m.id).values()].filter(x => x.challenged).length;
+      // Somebody already challenged this word: this player is in on it too (and it costs them nothing).
+      const filedBy = this.challengerOf(w);
+      const mineRej = r.rejected.get(m.id).get(w);
+      if (filedBy && !mineRej.challenged) mineRej.challenged = 'shared';
+      const used = [...r.rejected.get(m.id).values()].filter(x => x.challenged === true).length;
       let lock = 0;
       if (guess && ++guess.streak >= 2) { guess.streak = 0; guess.until = now + GUESS_LOCK_MS; lock = GUESS_LOCK_MS; this.bump(m.id, 'lockouts'); }
       if (guess) r.guess.set(m.id, guess);
-      return reply(false, 'bad', { challengeable: used < MAX_CHALLENGES, lock });
+      return reply(false, 'bad', { challengeable: used < MAX_CHALLENGES, lock, shared: mineRej.challenged === 'shared' ? filedBy : undefined });
     }
 
     // Accepted.
     const bonus = this.bridgeBonus(path);
+    // Auntie JJ & Uncle T-Bone's Marathon: what a longer word earns over a short one counts double.
+    const mara = chaos.active(r.chaos, 'marathon', ms);
+    const maraBonus = mara ? points(w) - 1 : 0;
     let via = null, from = null;
     for (const a of this.allies(m)) {
       const x = r.found.get(a.id) && r.found.get(a.id).get(w);
       if (x && x.via !== 'leak' && x.at < ms) { via = 'copy'; from = a.id; }
     }
-    mine.set(w, { at: ms, path, bonus, via, from });
+    mine.set(w, { at: ms, path, bonus, mara: maraBonus || undefined, via, from });
+    if (mara) {
+      // Whoever has the longest word so far leads. A tie changes nothing: the first one there keeps it.
+      const M = r.marathon.get(mara.id) || { leader: null, len: 0 };
+      if (!M.done && w.length > M.len) {
+        const took = M.leader !== m.id;
+        M.leader = m.id; M.len = w.length; M.at = ms;
+        r.marathon.set(mara.id, M);
+        this.later(() => this.broadcast({ t: 'marathon', eid: mara.id, id: m.id, len: w.length, took }), 45);
+      }
+      this.bump(m.id, 'maraWords');
+    }
     if (guess) { guess.streak = 0; r.guess.set(m.id, guess); }
     if (via === 'copy') { this.bump(m.id, 'copied'); this.bump(from, 'copiedFrom'); }
     const tip = r.tips.get(w);
@@ -684,7 +707,7 @@ class Lobby {
     // A swear word: it counts like any other, and everyone hears that somebody said one (not which).
     const rude = naughty.has(w);
     if (rude) { this.bump(m.id, 'naughty'); this.later(() => this.broadcast({ t: 'naughty', id: m.id }), 40); }
-    reply(true, null, { pts: points(w) + bonus, bonus, leaked, path: banana ? path : undefined, bananaDone, naughty: rude || undefined });
+    reply(true, null, { pts: points(w) + bonus + maraBonus, bonus, mara: maraBonus || undefined, leaked, path: banana ? path : undefined, bananaDone, naughty: rude || undefined });
     if (wordle) this.wordleGuess(m, w);
     if (c) {
       c.turnWords++;
@@ -697,6 +720,21 @@ class Lobby {
     for (const a of this.allies(m)) this.send(a, { t: 'ally', w, by: m.id, path });
     this.broadcast({ t: 'counts', counts: this.counts(), banana: banana ? this.bananaCounts() : undefined });
     if (bonus) this.broadcast({ t: 'bridge', id: m.id, kind: bonus === 5 ? 'both' : 'one', bonus });
+  }
+
+  // The Marathon is over: whoever leads keeps the medal (it goes over their name in the end-of-round show).
+  marathonEnd(e) {
+    const r = this.round;
+    if (!r) return;
+    const M = r.marathon.get(e.id) || { leader: null, len: 0 };
+    if (M.done) return;
+    M.done = true;
+    r.marathon.set(e.id, M);
+    if (M.leader && this.members.has(M.leader)) {
+      const st = this.stat(M.leader);
+      st.marathonWin = Math.max(st.marathonWin || 0, M.len);
+    } else M.leader = null;
+    this.broadcast({ t: 'marathonEnd', eid: e.id, id: M.leader, len: M.len });
   }
 
   // Jess's Launchpad: each player's most-used letter (by the tiles their words went through) blasts off.
@@ -791,6 +829,15 @@ class Lobby {
   }
 
   // ---------- challenges ----------
+  // Who filed the challenge on this word this round (null if nobody has).
+  challengerOf(w) {
+    const c = this.round && this.round.challenges.find(y => y.w === w);
+    return c ? c.by[0].id : null;
+  }
+
+  // A word goes to the vote once, however many people tried it. Whoever asks first files it (that uses one
+  // of their challenges); everyone else who entered the word, before or after, is in on it for free and
+  // gets the points too if the family says yes.
   challenge(m, raw) {
     const r = this.round;
     if (!r || m.role !== 'player' || (this.phase !== 'playing' && this.phase !== 'countdown')) return;
@@ -798,14 +845,36 @@ class Lobby {
     const rej = r.rejected.get(m.id);
     const x = rej && rej.get(w);
     if (!x || x.challenged) return;
-    if ([...rej.values()].filter(y => y.challenged).length >= MAX_CHALLENGES) return this.send(m, { t: 'error', msg: `Only ${MAX_CHALLENGES} challenges per round.` });
+    const filedBy = this.challengerOf(w);
+    if (filedBy) { x.challenged = 'shared'; return this.send(m, { t: 'challengeAck', w, shared: filedBy }); }
+    if ([...rej.values()].filter(y => y.challenged === true).length >= MAX_CHALLENGES) return this.send(m, { t: 'error', msg: `Only ${MAX_CHALLENGES} challenges per round.` });
     x.challenged = true;
     this.bump(m.id, 'challenges');
-    let c = r.challenges.find(y => y.w === w);
-    if (!c) r.challenges.push((c = { id: crypto.randomBytes(3).toString('hex'), w, path: x.path, by: [] }));
-    c.by.push({ id: m.id, at: x.at, path: x.path });
+    r.challenges.push({ id: crypto.randomBytes(3).toString('hex'), w, path: x.path, by: [{ id: m.id, at: x.at, path: x.path }] });
     this.send(m, { t: 'challengeAck', w });
+    for (const [id, theirs] of r.rejected) {
+      const y = theirs.get(w), p = this.members.get(id);
+      if (!y || y.challenged || id === m.id) continue;
+      y.challenged = 'shared';
+      if (p) this.send(p, { t: 'challengeAck', w, shared: m.id });
+    }
     this.broadcast({ t: 'challengeCount', n: r.challenges.length });
+  }
+
+  // Everyone who entered a challenged word: the one who filed it first, then the rest in the order they tried it.
+  // (Pass the Pen has one shared list, so there it's only whoever filed it.)
+  challengeCredit(c) {
+    const r = this.round;
+    const out = new Map(c.by.map(b => [b.id, b]));
+    if (!r.coop) {
+      const rest = [];
+      for (const [id, rej] of r.rejected) {
+        const x = rej.get(c.w);
+        if (x && !out.has(id) && this.members.has(id)) rest.push({ id, at: x.at, path: x.path });
+      }
+      for (const b of rest.sort((p, q) => p.at - q.at)) out.set(b.id, b);
+    }
+    return [...out.values()];
   }
 
   runVotes() {
@@ -821,9 +890,11 @@ class Lobby {
     v.idx++;
     if (v.idx >= v.list.length) { v.cur = null; return this.results(); }
     const c = v.list[v.idx];
-    const challengers = new Set(c.by.map(b => b.id));
-    const eligible = this.playerList().filter(p => p.connected && !challengers.has(p.id)).map(p => p.id);
-    v.cur = { c, eligible: new Set(eligible), yes: new Set(), no: new Set(), endsAt: Date.now() + VOTE_MS };
+    // Nobody votes on a word they entered themselves.
+    const credit = this.challengeCredit(c);
+    const involved = new Set(credit.map(b => b.id));
+    const eligible = this.playerList().filter(p => p.connected && !involved.has(p.id)).map(p => p.id);
+    v.cur = { c, credit, eligible: new Set(eligible), yes: new Set(), no: new Set(), endsAt: Date.now() + VOTE_MS };
     if (!eligible.length) return this.closeVote(true);
     this.broadcast(this.voteMsg());
     this.later(() => this.closeVote(), VOTE_MS);
@@ -837,6 +908,7 @@ class Lobby {
     const v = this.vote, cur = v.cur;
     return {
       t: 'vote', id: cur.c.id, w: cur.c.w, path: cur.c.path, by: cur.c.by.map(b => b.id),
+      also: cur.credit.map(b => b.id).filter(id => !cur.c.by.some(b => b.id === id)),
       endsAt: cur.endsAt, index: v.idx, total: v.list.length, eligible: [...cur.eligible],
       yes: cur.yes.size, no: cur.no.size, tiles: this.round.tiles, size: this.round.size,
     };
@@ -858,16 +930,15 @@ class Lobby {
     const r = this.round;
     const accepted = auto ? true : cur.yes.size > cur.no.size; // majority of the votes cast
     const c = cur.c;
-    for (const b of c.by) {
-      if (accepted) {
-        let f = r.found.get(b.id);
-        if (!f) r.found.set(b.id, (f = new Map()));
-        if (!f.has(c.w)) f.set(c.w, { at: b.at, path: b.path, bonus: this.bridgeBonus(b.path), via: 'challenge' });
-        this.bump(b.id, 'challengesWon');
-      } else this.bump(b.id, 'challengesLost');
+    if (accepted) for (const b of cur.credit) {
+      if (!this.members.has(b.id)) continue;
+      let f = r.found.get(b.id);
+      if (!f) r.found.set(b.id, (f = new Map()));
+      if (!f.has(c.w)) f.set(c.w, { at: b.at, path: b.path, bonus: this.bridgeBonus(b.path), via: 'challenge' });
     }
+    for (const b of c.by) this.bump(b.id, accepted ? 'challengesWon' : 'challengesLost');
     if (accepted) this.customWords.add(c.w);
-    this.broadcast({ t: 'voteResult', id: c.id, w: c.w, accepted, yes: cur.yes.size, no: cur.no.size, auto: !!auto });
+    this.broadcast({ t: 'voteResult', id: c.id, w: c.w, accepted, yes: cur.yes.size, no: cur.no.size, auto: !!auto, credit: cur.credit.map(b => b.id) });
     this.later(() => this.nextVote(), 2600);
   }
 
@@ -923,9 +994,10 @@ class Lobby {
       const solo = !r.coop && groups.size === 1 && players.length > 1;
       const base = points(w);
       const pts = solo ? base * SOLO_MULT : base;
-      const bonus = {}, via = {};
+      const bonus = {}, via = {}, mara = {};
       for (const x of list) {
-        gross[x.id] = (gross[x.id] || 0) + pts + (x.bonus || 0);
+        gross[x.id] = (gross[x.id] || 0) + pts + (x.bonus || 0) + (x.mara || 0);
+        if (x.mara) mara[x.id] = x.mara;
         if (solo) soloCount[x.id] = (soloCount[x.id] || 0) + 1;
         if (x.bonus) { bonus[x.id] = x.bonus; bridgeCount[x.id] = (bridgeCount[x.id] || 0) + 1; }
         if (x.via) via[x.id] = x.via;
@@ -938,7 +1010,7 @@ class Lobby {
       const own = list.find(x => x.via !== 'leak') || list[0];
       words.push({
         w, base, pts, solo, naughty: naughty.has(w) || undefined, soloBy: solo ? (g.startsWith('a:') ? { alliance: g.slice(2) } : { player: g.slice(2) }) : null,
-        finders: list.map(x => x.id), bonus, via, path: own.path || r.words.get(w),
+        finders: list.map(x => x.id), bonus, via, mara, path: own.path || r.words.get(w),
       });
     }
     words.sort((a, b) => a.w.length - b.w.length || a.finders.length - b.finders.length || a.w.localeCompare(b.w));
@@ -1024,13 +1096,19 @@ class Lobby {
       possible: r.words.size, best: bestWord ? { w: bestWord.w, by: bestWord.finders.filter(id => bestWord.via[id] !== 'leak') } : null,
       soloMult: SOLO_MULT, heat: { all: heatAll, by: heatBy }, badges, handicap: this.settings.handicap, fun,
       chaos: r.chaos.map(e => e.type), bananaSplit: r.bananaSplit,
+      marathon: [...r.marathon.values()].filter(M => M.done && M.leader && this.members.has(M.leader)).map(M => ({ id: M.leader, len: M.len })),
       mode: r.mode,
       coop: r.coop ? { found: words.length, possible: r.words.size, turns: r.coop.turns, passes: r.coop.turns.length, points: out.reduce((sum, p) => sum + p.gross, 0) } : null,
     };
     this.banterLog = new Map();
     this.bragLog = new Map();
     this.broadcast(this.lastResults);
-    if (!r.coop) for (const b of players.filter(p => p.bot)) this.later(() => this.attitude(b, bots.attitude(b.bot)), 7000 + crypto.randomInt(9000));
+    if (!r.coop) for (const b of players.filter(p => p.bot)) {
+      // Now and then a bot goes way over the top at somebody.
+      const others = players.filter(p => p.id !== b.id);
+      const opts = others.length && crypto.randomInt(100) < 25 ? { intense: true, target: others[crypto.randomInt(others.length)].id } : {};
+      this.later(() => this.attitude(b, bots.attitude(b.bot), opts), 7000 + crypto.randomInt(9000));
+    }
     this.broadcastState();
   }
 
@@ -1042,12 +1120,13 @@ class Lobby {
     this.broadcast(out);
   }
 
-  // Good/bad winner/loser speech bubbles.
-  attitude(m, kind) {
+  // Good/bad winner/loser speech bubbles. Holding the button makes it `intense` (way over the top), and
+  // sliding to a player on the wheel that pops up aims it at them (`target`).
+  attitude(m, kind, opts = {}) {
     const R = this.lastResults;
     if (!R || this.phase !== 'results' || m.role !== 'player' || R.mode === 'coop') return;
     const log = this.banterLog.get(m.id) || { n: 0, last: 0 };
-    if (log.n >= 4 || Date.now() - log.last < 2500) return;
+    if (log.n >= 8 || Date.now() - log.last < 2500) return;
     log.n++; log.last = Date.now();
     this.banterLog.set(m.id, log);
     const ranked = R.players.slice().sort((a, b) => b.round - a.round);
@@ -1059,15 +1138,19 @@ class Lobby {
     const loser = others.slice().sort((a, b) => a.round - b.round)[0];
     const myWords = R.words.filter(w => w.finders.includes(m.id)).sort((a, b) => b.w.length - a.w.length);
     const tried = this.round && this.round.rejected.get(m.id);
-    const role = (kind === 'bad' ? 'bad' : 'good') + (won ? 'Winner' : 'Loser');
+    const tone = kind === 'bad' ? 'bad' : 'good';
+    const intense = !!opts.intense;
+    const target = intense && opts.target ? others.find(p => p.id === String(opts.target)) || null : null;
+    const role = intense ? (tone === 'bad' ? 'salty' : 'gush') + (won ? 'Winner' : 'Loser') + (target ? 'At' : '') : tone + (won ? 'Winner' : 'Loser');
     const text = banter.line(role, {
       me: me.name, pts: me.round, winner: winner ? winner.name : 'the winner', loser: loser ? loser.name : '',
       other: others.length ? others[Math.floor(Math.random() * others.length)].name : '',
+      target: target ? target.name : '',
       word: (myWords[0] && myWords[0].w || '').toUpperCase(),
       rejected: tried && tried.size ? [...tried.keys()].filter(w => !R.words.some(x => x.w === w))[0]?.toUpperCase() || '' : '',
       margin: Math.max(1, ranked[0].round - me.round),
     });
-    this.broadcast({ t: 'banter', id: m.id, role, text });
+    this.broadcast({ t: 'banter', id: m.id, role, tone, intense: intense || undefined, target: target ? target.id : undefined, text });
   }
 
   // Tap one of your words after the round to show off about it in the trash talk.
@@ -1090,6 +1173,28 @@ class Lobby {
       count: wd.finders.length - 1,
     });
     this.broadcast({ t: 'banter', id: m.id, role: 'brag', word: w, text });
+  }
+
+  // The TV says whether its sound is on (a browser holds sound until someone clicks the page). While it's
+  // off, the phones play the music themselves.
+  audio(m, ok) {
+    if (m.role !== 'screen' || m.audio === !!ok) return;
+    m.audio = !!ok;
+    this.broadcastState();
+  }
+
+  // Anyone in the game can turn the TV's music up or down from their phone, or tell it to restart its music.
+  tvCtl(m, msg) {
+    if (!msg) return;
+    if (msg.music != null && Number.isFinite(+msg.music)) {
+      this.tvMusic = clamp(msg.music, 0, 100, this.tvMusic);
+      this.broadcast({ t: 'tvMusic', v: this.tvMusic });
+    }
+    const now = Date.now();
+    if (msg.fix && now - (this.tvFixAt || 0) > 2000) {
+      this.tvFixAt = now;
+      for (const x of this.members.values()) if (x.role === 'screen') this.send(x, { t: 'fixMusic' });
+    }
   }
 
   backToLobby(m) {
@@ -1118,8 +1223,8 @@ class Lobby {
   // ---------- plumbing ----------
   publicState() {
     return {
-      t: 'state', code: this.code, phase: this.phase, hostId: this.hostId, settings: this.settings, roundNo: this.roundNo,
-      members: [...this.members.values()].map(m => ({ id: m.id, role: m.role, name: m.name, color: m.color, emoji: m.emoji || null, alliance: m.alliance, total: m.total, connected: m.connected, bot: m.bot || null, hcp: m.role === 'player' ? this.handicapIndex(m) : 0, build: m.build || 0, app: m.app ?? null })),
+      t: 'state', code: this.code, phase: this.phase, hostId: this.hostId, settings: this.settings, roundNo: this.roundNo, tvMusic: this.tvMusic,
+      members: [...this.members.values()].map(m => ({ id: m.id, role: m.role, name: m.name, color: m.color, emoji: m.emoji || null, alliance: m.alliance, total: m.total, connected: m.connected, bot: m.bot || null, hcp: m.role === 'player' ? this.handicapIndex(m) : 0, build: m.build || 0, app: m.app ?? null, audio: m.role === 'screen' ? m.audio ?? null : undefined })),
       alliances: [...this.alliances.values()],
       counts: this.counts(),
     };

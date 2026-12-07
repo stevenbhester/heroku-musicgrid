@@ -57,7 +57,9 @@ function attach(server, path) {
         case 'challenge': return lobby.challenge(m, msg.w);
         case 'castVote': return lobby.castVote(m, msg.id, !!msg.yes);
         case 'revealCtl': return lobby.revealCtl(m, msg);
-        case 'attitude': return lobby.attitude(m, msg.kind);
+        case 'attitude': return lobby.attitude(m, msg.kind, { intense: !!msg.intense, target: msg.target });
+        case 'audio': return lobby.audio(m, msg.ok);
+        case 'tvCtl': return lobby.tvCtl(m, msg);
         case 'brag': return lobby.brag(m, msg.w);
         case 'setCleared': return lobby.setCleared(m, msg.ms);
         case 'point': return lobby.point(m, msg.tile);
