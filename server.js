@@ -11,6 +11,8 @@ app.use('/lm', require('./lastmile'));
 // Robggle (family word game, source in stevenbhester/robggle): lobby list /rg/api/lobbies, game WebSocket /rg/ws.
 const robggle = require('./robggle');
 app.use('/rg', robggle.router);
+// Wrong Legs (party drawing game, pages at stevenhester.com/wronglegs): game API and live updates at /wl.
+app.use('/wl', require('./wronglegs').router);
 // TaraTube (private NG tube log for stevenhester.com/taratube, passcode in TARATUBE_KEY): /tt/events.
 app.use('/tt', require('./taratube'));
 // TubeTime (NG tube log for any family, with Google/Facebook/email accounts; source in tubetime/): pages and API at /tubetime.
