@@ -158,7 +158,7 @@ function Lobby() {
     G.step = k; G.tasks = {}; const [kind, type] = STEPS[k], n = G.chains.length;
     // Pass along: player i works on chain i+k, so nobody sees the step before theirs coming from themself (with 3+ players).
     G.order.forEach((id, i) => {
-      const ci = (i + k) % n, ch = G.chains[ci];
+      const ci = (i + (n === 3 ? [0, 1, 2, 1, 0, 2][k] : k)) % n, ch = G.chains[ci];   // 3 players: nobody guesses their own prompt
       G.tasks[id] = kind === 'draw' ? { id: uid(), kind, type, chain: ci, cue: lastText(ch), first: k === 0 } : { id: uid(), kind, chain: ci, parts: chainParts(ch), last: k === 5 };
     });
     const done = () => {
@@ -178,17 +178,32 @@ function Lobby() {
       G.roundFighters = [];
       G.chains.forEach(ch => {
         const d = ch.steps.filter(x => x.kind === 'draw'), last = ch.steps[5];
-        const f = { id: uid(), owner: ch.owner, ownerName: nameOf(ch.owner), round: 1, wins: 0, name: { text: last.text, by: last.by } };
+        // Everyone had a hand in it, so nobody owns it: all players vote in every fight.
+        const f = { id: uid(), owner: null, ownerName: `Started as “${ch.prompt}”`, crew: [ch.owner, ...ch.steps.map(x => x.by).filter(Boolean)], round: 1, wins: 0, name: { text: last.text, by: last.by } };
         d.forEach(x => f[x.type] = x.part); G.fighters.push(f); G.roundFighters.push(f);
       });
       G.queue = shuffle(G.roundFighters); return nextBout();
     }
-    G.reveal = { chain: G.reveals++, favs: {}, minEnd: Date.now() + 24000 / SPEED };
-    setPhase('reveal', 30, () => {
+    // The person whose secret prompt it was tells the story: they tap Next on their phone, like flipping pages.
+    // If they don't (or they're offline), it moves on by itself.
+    G.reveal = { chain: G.reveals++, favs: {}, shown: 0, tok: 0, last: 0 };
+    setPhase('reveal', 120, () => {
       const ch = G.chains[G.reveal.chain];
       for (const i of Object.values(G.reveal.favs)) { const by = ch.steps[i]?.by, p = players.find(p => p.id === by); if (p) p.score += 100; }
       reveal();
     });
+    autoReveal(true);
+  }
+  function revealNext(byOwner) {
+    const R = G.reveal; if (G.phase !== 'reveal' || R.shown >= 6 || paused) return;
+    if (byOwner && Date.now() - R.last < 1400 / SPEED) return;      // let the announcer keep up
+    R.shown++; R.last = Date.now(); push();
+    if (R.shown < 6) return autoReveal();
+    soon(12000, () => finishSoon(0));                                // time to laugh and pick a favorite
+  }
+  function autoReveal(first) {
+    const R = G.reveal, tok = ++R.tok, o = players.find(p => p.id === G.chains[R.chain].owner);
+    soon(first ? 4000 : o && online(o) ? 8000 : 4000, () => tok === R.tok && revealNext(false));
   }
   function nextBout() {
     if (G.queue.length < 2) {
@@ -200,7 +215,7 @@ function Lobby() {
   function bout(a, b, title) {
     G.boutNo++;
     G.bout = { id: uid(), f: [a, b], q: pickQuestion(), title, left: title ? 0 : G.queue.length, votes: {}, mash: [0, 0], mashBy: {}, shouts: {}, winner: null };
-    setPhase('intro', title ? 12 : 10, votePhase);
+    setPhase('intro', title ? 11 : 8, votePhase);
   }
   const owners = () => G.bout.f.map(f => f.owner);
   const voters = () => players.filter(p => !owners().includes(p.id));
@@ -226,28 +241,29 @@ function Lobby() {
     B.flawless = t[w] > 1 && t[1 - w] === 0; B.gains = {};
     // Anything nobody here made (stock parts, names, questions) earns points for The House.
     const pay = (id, n) => {
+      if (!id && mode === 'telephone') return;
       id = id || 'house'; const p = id === 'house' ? house : players.find(p => p.id === id);
       if (p && n) { p.score += n * x; B.gains[id] = (B.gains[id] || 0) + n * x; }
     };
-    pay(f.owner, 500 + (B.flawless ? 250 : 0)); [0, 1].forEach(s => pay(B.f[s].owner, t[s] * 100));
+    if (f.owner) { pay(f.owner, 500 + (B.flawless ? 250 : 0)); [0, 1].forEach(s => pay(B.f[s].owner, t[s] * 100)); }
     // Stock pieces earn The House half what a person's would; stock questions earn nothing.
     for (const k of TYPES) { const by = parts.get(f[k])?.by; pay(by, by ? 150 : 75); }
     pay(f.name.by, f.name.by ? 100 : 50); if (B.q.by) pay(B.q.by, 100);
-    setPhase('result', 10, () => { if (B.title) return endGame(); G.queue.push(f); nextBout(); });
+    setPhase('result', 8.5, () => { if (B.title) return endGame(); G.queue.push(f); nextBout(); });
   }
   function endGame() { onEnd = null; setPhase('end', 0, null); }
   function checkDone() {
     if (!players.some(online)) return;    // everyone's Wi-Fi blipped: leave the clock alone
     const need = ids => ids.length && ids.every(id => { const p = players.find(p => p.id === id); return G.done.has(id) || !p || !online(p); });
     if ((G.phase === 'draw' || G.phase === 'guess') && need(Object.keys(G.tasks))) finishSoon(900);
-    if (G.phase === 'reveal' && need(players.map(p => p.id))) finishSoon(Math.max(1500, (G.reveal.minEnd - Date.now()) * SPEED));   // let the TV finish the story
+    if (G.phase === 'reveal' && G.reveal.shown >= 6 && need(players.map(p => p.id))) finishSoon(4000);
     if (G.phase === 'build' && need(Object.keys(G.hands))) finishSoon(900);
     if (G.phase === 'vote' && need(voters().map(p => p.id))) finishSoon(Math.max(2500, (G.bout.minVote - Date.now()) * SPEED));
   }
 
   // ---------- what each screen sees ----------
   const nameOf = id => id === 'house' ? house.name : players.find(p => p.id === id)?.name || null;
-  const credit = id => id ? nameOf(id) : house.name;
+  const credit = id => id ? nameOf(id) : mode === 'telephone' ? 'Time ran out' : house.name;   // no House in Telephone
   function viewFighter(f, credits) {
     const v = { id: f.id, owner: credits ? f.owner : null, ownerName: credits ? f.ownerName : null, name: f.name.text, head: f.head, body: f.body, legs: f.legs, wins: f.wins, round: f.round };
     if (credits) v.credits = { head: credit(parts.get(f.head)?.by), body: credit(parts.get(f.body)?.by), legs: credit(parts.get(f.legs)?.by), name: credit(f.name.by) };
@@ -268,7 +284,7 @@ function Lobby() {
     }
     if (G.phase === 'reveal') {
       const ch = G.chains[G.reveal.chain];
-      s.reveal = { n: G.reveal.chain + 1, of: G.chains.length, prompt: ch.prompt, owner: nameOf(ch.owner), steps: ch.steps.map(x => ({ ...x, byName: x.by ? nameOf(x.by) : null })), nfavs: Object.keys(G.reveal.favs).length };
+      s.reveal = { shown: G.reveal.shown, n: G.reveal.chain + 1, of: G.chains.length, prompt: ch.prompt, owner: nameOf(ch.owner), ownerId: ch.owner, steps: ch.steps.slice(0, G.reveal.shown).map(x => ({ ...x, byName: x.by ? nameOf(x.by) : null })), nfavs: Object.keys(G.reveal.favs).length };
       if (me) s.reveal.myFav = G.reveal.favs[me.id] ?? null;
     }
     if (!me && (G.phase === 'draw' || G.phase === 'guess') && mode === 'telephone') s.chain = { step: G.step };
@@ -279,7 +295,7 @@ function Lobby() {
       if (G.phase === 'draw' || G.phase === 'guess') s.task = G.tasks[me.id] || null;
       if (G.phase === 'build' && G.hands[me.id]) { const h = G.hands[me.id]; s.hand = { ...h, name: h.name.map(x => x.text) }; }
       if (s.bout) { s.bout.mine = [0, 1].filter(i => B.f[i].owner === me.id); s.bout.myVote = B.votes[me.id] ?? null; s.bout.mashSide = mashSide(me.id); }
-      if (G.phase === 'end') s.gallery.forEach(f => f.mine = f.owner === me.id);
+      if (G.phase === 'end') s.gallery.forEach(f => f.mine = f.owner === me.id || !!G.fighters.find(x => x.id === f.id)?.crew?.includes(me.id));
     }
     return s;
   }
@@ -311,8 +327,9 @@ function Lobby() {
       const text = clean(b.text, 40); if (!text) return;
       G.done.add(p.id); G.chains[t.chain].steps[G.step] = { kind: 'guess', text, by: p.id };
     },
+    next(p) { if (G.phase === 'reveal' && G.chains[G.reveal.chain].owner === p.id) revealNext(true); return false; },
     fav(p, b) {
-      if (G.phase !== 'reveal') return; const st = G.chains[G.reveal.chain].steps[b.i];
+      if (G.phase !== 'reveal' || b.i >= G.reveal.shown) return; const st = G.chains[G.reveal.chain].steps[b.i];
       if (!st || !st.by || st.by === p.id) return; G.reveal.favs[p.id] = b.i; G.done.add(p.id);
     },
     write(p, b) {
@@ -324,7 +341,8 @@ function Lobby() {
     build(p, b) { if (G.phase !== 'build' || !G.hands[p.id] || G.done.has(p.id)) return; G.done.add(p.id); addFighter(p.id, b); },
     vote(p, b) { if (G.phase !== 'vote' || ![0, 1].includes(b.side) || !voters().includes(p)) return; G.bout.votes[p.id] = b.side; G.done.add(p.id); },
     shout(p, b) {
-      const B = G.bout; if (!['intro', 'vote'].includes(G.phase) || ![0, 1].includes(b.side) || B.f[b.side].owner !== p.id) return false;
+      const B = G.bout; if (!['intro', 'vote'].includes(G.phase) || ![0, 1].includes(b.side)) return false;
+      if (B.f[b.side].owner !== p.id && !(B.f[b.side].owner === null && B.votes[p.id] === b.side)) return false;
       const n = B.shouts[p.id] ||= { n: 0, t: 0 }; if (n.n >= 4 || Date.now() - n.t < 2500) return false;
       const text = clean(b.text, 40); if (!text) return false; n.n++; n.t = Date.now(); shout(b.side, text); return false;
     },
