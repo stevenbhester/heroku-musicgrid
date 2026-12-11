@@ -9,7 +9,7 @@ const MODES = {
       legs: ['legs that should not bend that way', 'the fanciest shoes imaginable', 'legs for running from the law', 'just one very good leg', 'a wheel situation', 'the tiniest shorts', 'too many knees', 'legs of a sea creature', 'legs that only dance', 'socks and sandals']
     },
     names: ['Gravy Dennis', 'The Moist Baron', 'Linda, Unleashed', 'Sir Leaks-a-Lot', 'Kevin 2', 'Big Soup', 'Doctor Ankles', 'Business Goblin', 'Crispy Pam', 'Uncle Voltage', 'Lord Cargo Shorts', 'Just Craig', 'The Unpaid Intern', 'Baby Steve', 'Elbow Jones', 'Tax Wizard', 'Old Wet Gary', 'Professor Thighs'],
-    questions: ['folding a fitted sheet', 'parallel parking with everyone watching', 'giving the best man speech', 'assembling IKEA furniture', 'getting out of jury duty', 'babysitting triplets', 'a dance-off', 'running for mayor', 'landing a plane', 'surviving Thanksgiving dinner', 'a staring contest', 'arm wrestling', 'getting a refund from an airline', 'a hot dog eating contest', 'karaoke', 'hide and seek', 'stealing a swan', 'a job interview']
+    questions: ['a threesome with two mimes', 'hiding a boner during a job interview', 'passing a surprise drug test', 'sneaking edibles into a funeral', 'dirty talk with an IRS agent', 'an orgy at Medieval Times', 'smuggling cocaine through IKEA', 'lying to a cop while extremely high', 'the walk of shame through a church picnic', 'seducing a sexy ghost', 'the most awkward foursome in history', 'a ketamine spelling bee', 'accidentally sexting their mom', 'surviving Burning Man on only mushrooms', 'strip poker against the Pope', 'explaining the bruises to HR', 'a bachelor party at Chuck E. Cheese', 'convincing the hotel it wasn’t them', 'running a meth lab out of a food truck', 'talking dirty in a fake British accent', 'running a feet OnlyFans', 'getting kicked out of a sex dungeon for being too weird', 'writing a breakup text on acid', 'a couples massage with their ex', 'tripping balls at a kid’s birthday party', 'hooking up in a Costco', 'a blackout-drunk national anthem', 'faking an orgasm in front of a lie detector', 'detox week at a cartel spa', 'a nude yoga class taught by their dad']
   },
   suspects: {
     stem: 'Who’s more likely to…',
@@ -19,7 +19,7 @@ const MODES = {
       legs: ['a mouth hiding snacks', 'a smug little mouth', 'a beard with ambitions', 'teeth, but too many', 'just said something awful', 'a mustache with a past', 'about to sneeze', 'a chin you could set a drink on']
     },
     names: ['Deborah', 'Big Mike', 'Aunt Cheryl', 'The Night Manager', 'Todd From Accounting', 'Pastor Greg', 'Brenda', 'Sheriff Noodle', 'Gary', 'Mystery Uncle', 'Doctor Pam', 'Little Kevin', 'Mrs. Hamburger', 'The Substitute', 'Coach Ron', 'Wanda'],
-    questions: ['steal your fries', 'cry at a car commercial', 'start a fight at a wedding', 'have a secret second family', 'get lost in a mall', 'win a hot dog contest', 'fake their own death', 'reply-all to the whole company', 'adopt 30 cats', 'get kicked out of a museum', 'be secretly rich', 'call their mom during a fight', 'eat the evidence', 'join a cult by accident', 'survive a zombie apocalypse', 'say "per my last email"']
+    questions: ['get arrested at a swingers’ party', 'sell feet pics to pay off a timeshare', 'have a sex dungeon in the garage', 'microdose at a PTA meeting', 'hook up with a mall Santa', 'take too much Viagra at a wedding', 'start a cult with an OnlyFans', 'get high and call their ex at 3am', 'keep cocaine in a Pez dispenser', 'have a body count in the triple digits', 'fake their death to get out of a threesome', 'moan their own name', 'get banned from a strip club for being too much', 'send nudes to the family group chat', 'grow weed in a dead man’s apartment', 'cheat on their spouse with a hologram', 'get a tramp stamp of their dealer’s face', 'join a nudist colony for the buffet', 'lick a toad to see what happens', 'end up on the news in only a sock']
   },
   rides: {
     stem: 'Which would you rather take…',
@@ -29,7 +29,7 @@ const MODES = {
       legs: ['the back of a rocket', 'a trunk full of secrets', 'the back of a garbage truck', 'exhaust that is a mistake', 'a tail of some kind', 'the back of an ice cream van']
     },
     names: ['The Grandpa 3000', 'Soup Wagon', 'The Divorce Van', 'Turbo Nana', 'Honda Regret', 'The Lunchbox', 'Speed Biscuit', 'The Loaner', 'Pope Rider', 'The Vibe Machine', 'Mr. Wheels', 'Gas Hog GT', 'The Mortgage', 'Tiny Thunder'],
-    questions: ['to prom', 'on a road trip with your ex', 'to a funeral', 'to a job interview', 'in a police chase', 'across the desert', 'through a car wash', 'on a first date', 'to pick up your boss', 'to the moon', 'to a monster truck rally', 'to your wedding', 'through a drive-through', 'to Grandma’s house']
+    questions: ['to an orgy', 'on a cocaine run to Miami', 'to court-mandated rehab', 'for a quickie in the Walmart parking lot', 'on a mushroom trip through the desert', 'to pick up from your dealer', 'to a swingers’ convention', 'on the drive of shame home', 'to your third DUI hearing', 'to rob a sperm bank', 'to Vegas with your boss’s wife', 'to a nude beach', 'through a drive-through while blackout drunk', 'to hide from the cartel', 'on a date with a hot stranger from Craigslist']
   },
   // Telephone (Telestrations-style): a secret prompt, then draw a part / guess / draw a part / guess... down the line.
   telephone: {
@@ -40,9 +40,10 @@ const MODES = {
       'a grandpa superhero', 'a mime stuck in traffic', 'a shark at the dentist', 'a pirate parrot with a podcast', 'a yeti on rollerblades', 'a mummy who just woke up', 'a goat news anchor', 'an octopus waiter', 'a sentient lasagna', 'a nervous lighthouse',
       'a unicorn bouncer', 'a fancy worm', 'a crab with a briefcase', 'a robot learning to cry', 'a lion with a bad haircut', 'a ghost who is scared of people', 'a penguin lifeguard', 'a wizard who forgot the spell', 'a dinosaur at a wedding', 'a moth in love with a lamp',
       'a gym teacher from space', 'a haunted hot dog', 'a flamingo bodybuilder', 'a sleepy witch', 'a knight made of cheese', 'a rich pigeon', 'a cat running for president', 'a spider who knits', 'a cowboy astronaut', 'a sad trombone player',
-      'a dog in disguise', 'a pancake with abs', 'an angry cloud', 'a baby at a business meeting', 'a mermaid stuck on land', 'a skeleton with a sunburn', 'a viking on vacation', 'a hedgehog rock star', 'a squirrel spy', 'a shy ghost pirate'],
+      'a dog in disguise', 'a pancake with abs', 'an angry cloud', 'a baby at a business meeting', 'a mermaid stuck on land', 'a skeleton with a sunburn', 'a viking on vacation', 'a hedgehog rock star', 'a squirrel spy', 'a shy ghost pirate',
+      'a stoned wizard', 'a horny ghost', 'a stripper dinosaur', 'a unicorn on crack', 'a sexy Abraham Lincoln', 'a blackout-drunk mermaid', 'a bear on cocaine', 'a sexy mailbox', 'a priest at a rave', 'a nun on molly', 'a dominatrix grandma', 'a hungover angel', 'a goat on mushrooms', 'a robot on Viagra', 'a sexy tax auditor', 'a vampire with commitment issues', 'a cat who deals weed', 'a frat boy centaur', 'Santa fresh out of rehab', 'a stripper firefighter', 'a horny volcano', 'an influencer on ketamine', 'the Easter Bunny in prison', 'a hot dog with a dark past', 'a sexy toaster', 'a drag queen pirate', 'a cowboy with a foot fetish', 'a sugar daddy snail', 'Cupid after a bad divorce', 'a hippie on a three-day bender'],
     names: ['Mystery Meat'],
-    questions: ['folding a fitted sheet', 'parallel parking with everyone watching', 'giving the best man speech', 'assembling IKEA furniture', 'babysitting triplets', 'a dance-off', 'running for mayor', 'landing a plane', 'surviving Thanksgiving dinner', 'a staring contest', 'arm wrestling', 'karaoke', 'hide and seek', 'a job interview', 'a first date', 'a cooking show']
+    questions: ['a threesome with two mimes', 'hiding a boner during a job interview', 'passing a surprise drug test', 'sneaking edibles into a funeral', 'dirty talk with an IRS agent', 'an orgy at Medieval Times', 'smuggling cocaine through IKEA', 'lying to a cop while extremely high', 'the walk of shame through a church picnic', 'seducing a sexy ghost', 'the most awkward foursome in history', 'a ketamine spelling bee', 'accidentally sexting their mom', 'surviving Burning Man on only mushrooms', 'strip poker against the Pope', 'explaining the bruises to HR', 'a bachelor party at Chuck E. Cheese', 'convincing the hotel it wasn’t them', 'running a meth lab out of a food truck', 'talking dirty in a fake British accent', 'running a feet OnlyFans', 'getting kicked out of a sex dungeon for being too weird', 'writing a breakup text on acid', 'a couples massage with their ex', 'tripping balls at a kid’s birthday party', 'hooking up in a Costco', 'a blackout-drunk national anthem', 'faking an orgasm in front of a lie detector', 'detox week at a cartel spa', 'a nude yoga class taught by their dad']
   },
   homes: {
     stem: 'Where would you rather…',
@@ -52,7 +53,7 @@ const MODES = {
       legs: ['the front door and yard', 'a moat', 'a yard with a terrible statue', 'a basement you never enter', 'a garage full of bad ideas', 'a pool of questionable liquid']
     },
     names: ['Cozy Crypt', 'The Money Pit', 'Bungalow of Doom', 'Fixer-Upper Supreme', 'Villa Mildew', 'The Starter Castle', 'Grandma’s Fortress', 'Unit 4B', 'Lakeview (No Lake)', 'The Situation', 'Château Pigeon', 'Murder Cottage'],
-    questions: ['spend your honeymoon', 'live with your in-laws', 'host Thanksgiving', 'hide from the zombie apocalypse', 'throw a birthday party', 'raise a family of raccoons', 'work from home', 'film a horror movie', 'survive a hurricane', 'have a sleepover', 'hide a body (in a movie)', 'host a talent show']
+    questions: ['host an orgy', 'hide from the DEA', 'grow a weed empire', 'lose your virginity', 'sleep with your ex one last time', 'run an illegal sex club', 'detox from literally everything', 'throw a ketamine rave', 'hide your affair', 'film a very low-budget porno', 'host your own intervention', 'install a sex swing', 'spend a week on mushrooms', 'bury your drug dealer (he’s fine, it’s a prank)', 'have the loudest sex the neighbors ever heard']
   }
 };
 module.exports = {
@@ -60,6 +61,6 @@ module.exports = {
   // Kokoro voices (tts/server.py). Others to try: am_puck, am_fenrir, am_adam, bm_lewis, bm_fable, af_heart, af_nicole.
   voices: { announcer: { voice: 'af_heart', speed: 1.05 }, red: { voice: 'am_puck', speed: 1.1 }, blue: { voice: 'af_bella', speed: 1.1 }, house: { voice: 'bm_george', speed: 0.95 } },
   throwables: ['🍅', '🌹', '🐟', '💩'],
-  shouts: ['Look at it!', 'Obviously mine.', 'No contest.', 'Trust me.', 'Mine has a plan.', 'Yours looks scared.', 'Vote with your heart.', 'Respect the craft.'],
-  houseShouts: ['The House always wins.', 'Built by professionals.', 'I have been here all night.', 'Resistance is pointless.', 'I made this in a lab.']
+  shouts: ['Look at it!', 'Obviously mine.', 'Mine is packing.', 'Trust me, I’m sober.', 'Mine has a plan.', 'Yours looks scared.', 'Daddy’s home.', 'Respect the craft.'],
+  houseShouts: ['The House always wins.', 'Built by professionals.', 'I have been up all night. On something.', 'Resistance is pointless.', 'I made this in a lab. A meth lab.']
 };

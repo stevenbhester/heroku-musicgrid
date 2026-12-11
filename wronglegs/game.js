@@ -59,13 +59,29 @@ function Lobby() {
   // ---------- clock ----------
   let timer = null, endsAt = 0, total = 0, onEnd = null, paused = false, remain = 0, grace = 0, closing = false, side = [];
   function setPhase(phase, secs, end, graceMs = 0) {
-    clearTimeout(timer); side.forEach(clearTimeout); side = []; G.phase = phase; G.done = new Set(); closing = false;
+    clearTimeout(timer); side.forEach(clearTimeout); side = []; G.phase = phase; G.done = new Set(); G.drafts = {}; G.more = { votes: new Set(), used: 0 }; closing = false;
     total = secs * 1000 / SPEED; endsAt = Date.now() + total; onEnd = end; grace = graceMs; paused = false;
     if (secs) timer = setTimeout(finish, total + grace);
     push();
   }
   const soon = (ms, f) => side.push(setTimeout(() => !paused && f(), ms / SPEED));
-  function finish() { clearTimeout(timer); const f = onEnd; onEnd = null; if (f) f(); }
+  function finish() { clearTimeout(timer); if (G.phase === 'draw' || G.phase === 'guess') useDrafts(); const f = onEnd; onEnd = null; if (f) f(); }
+  // When the clock runs out, whatever someone had drawn or typed so far counts (phones send drafts as they go).
+  function useDrafts() {
+    for (const [id, d] of Object.entries(G.drafts || {})) {
+      const p = players.find(p => p.id === id), t = G.tasks[id]; if (!p || !t || G.done.has(id)) continue;
+      if (G.phase === 'draw' && d.strokes?.length) acts.draw(p, { task: t.id, strokes: d.strokes });
+      if (G.phase === 'guess' && d.text) acts.guess(p, { task: t.id, text: d.text });
+    }
+  }
+  // Extra time: if most of the room taps "more time", the drawing clock gets 30 more seconds (twice at most).
+  const MORE_SECS = 30, MORE_MAX = 2;
+  function moreNeeded() { return Math.floor(players.filter(p => !p.aud && online(p)).length / 2) + 1; }
+  function addTime() {
+    if (closing || paused || !onEnd) return;
+    const add = MORE_SECS * 1000 / SPEED; endsAt += add; total += add; G.more.used++; G.more.votes = new Set();
+    clearTimeout(timer); timer = setTimeout(finish, endsAt - Date.now() + grace); toTV('moretime', { secs: MORE_SECS }); push();
+  }
   function finishSoon(ms) { if (closing || paused) return; closing = true; clearTimeout(timer); timer = setTimeout(finish, ms / SPEED); }
   function togglePause() {
     if (!onEnd || closing) return;
@@ -270,8 +286,9 @@ function Lobby() {
     return v;
   }
   function view(me) {
-    const s = { code, mode, phase: G.phase, round: G.round, step: G.step, boutNo: G.boutNo, paused, total, hostId, house: { ...house },
+    const s = { v: ver, code, mode, phase: G.phase, round: G.round, step: G.step, boutNo: G.boutNo, paused, total, hostId, house: { ...house },
       left: paused ? remain : Math.max(0, endsAt - Date.now()), speed: SPEED,
+      more: G.phase === 'draw' ? { n: G.more.votes.size, need: moreNeeded(), used: G.more.used, max: MORE_MAX, secs: MORE_SECS } : null,
       players: players.map(p => ({ id: p.id, name: p.name, emoji: p.emoji, color: p.color, score: p.score, aud: p.aud, online: online(p), done: G.done.has(p.id), count: G.counts[p.id] || 0 })) };
     if (!me) s.join = `${baseURL()}/?c=${code}`, s.base = baseURL(), s.voices = C.voices;
     const B = G.bout;
@@ -293,13 +310,17 @@ function Lobby() {
     if (me) {
       s.me = { id: me.id, name: me.name, emoji: me.emoji, color: me.color, aud: me.aud, score: me.score, done: G.done.has(me.id), host: me.id === hostId };
       if (G.phase === 'draw' || G.phase === 'guess') s.task = G.tasks[me.id] || null;
+      if (s.more) s.more.mine = G.more.votes.has(me.id);
       if (G.phase === 'build' && G.hands[me.id]) { const h = G.hands[me.id]; s.hand = { ...h, name: h.name.map(x => x.text) }; }
       if (s.bout) { s.bout.mine = [0, 1].filter(i => B.f[i].owner === me.id); s.bout.myVote = B.votes[me.id] ?? null; s.bout.mashSide = mashSide(me.id); }
       if (G.phase === 'end') s.gallery.forEach(f => f.mine = f.owner === me.id || !!G.fighters.find(x => x.id === f.id)?.crew?.includes(me.id));
     }
     return s;
   }
+  // Every update gets a number; check-ins carry the latest one, so a screen that missed an update knows to catch up.
+  let ver = 0;
   function push() {
+    ver++;
     if (tvs.size) { const v = view(null); tvs.forEach(r => send(r, 'state', v)); }
     for (const p of players) if (p.streams.size) { const v = view(p); p.streams.forEach(r => send(r, 'state', v)); }
   }
@@ -321,6 +342,16 @@ function Lobby() {
       const strokes = cleanStrokes(b.strokes); G.done.add(p.id);
       if (strokes.length) { const x = { id: t.id, type: t.type, by: p.id, strokes }; parts.set(x.id, x); G.pool.push(x); }
       if (t.chain != null && strokes.length) G.chains[t.chain].steps[G.step] = { kind: 'draw', type: t.type, part: t.id, by: p.id };
+    },
+    draft(p, b) {
+      const t = G.tasks[p.id]; if (!['draw', 'guess'].includes(G.phase) || !t || t.id !== b.task || G.done.has(p.id)) return false;
+      G.drafts[p.id] = b.strokes ? { strokes: cleanStrokes(b.strokes) } : { text: clean(b.text, 40) }; return false;
+    },
+    more(p) {
+      if (G.phase !== 'draw' || p.aud || G.more.used >= MORE_MAX || closing) return false;
+      G.more.votes.has(p.id) ? G.more.votes.delete(p.id) : G.more.votes.add(p.id);
+      if (G.more.votes.size >= moreNeeded()) addTime(); else push();
+      return false;
     },
     guess(p, b) {
       const t = G.tasks[p.id]; if (G.phase !== 'guess' || !t || t.id !== b.task || G.done.has(p.id)) return;
@@ -402,7 +433,7 @@ function Lobby() {
       if (p && Object.hasOwn(acts, b.act) && acts[b.act](p, b) !== false) { checkDone(); push(); }
       return { ok: 1 };
     },
-    beat() { tvs.forEach(r => r.write(':\n\n')); players.forEach(p => p.streams.forEach(r => r.write(':\n\n'))); },
+    beat() { const d = { v: ver }; tvs.forEach(r => send(r, 'ping', d)); players.forEach(p => p.streams.forEach(r => send(r, 'ping', d))); },
     close() { clearTimeout(timer); tvs.forEach(r => r.end()); players.forEach(p => p.streams.forEach(r => r.end())); }
   };
 }
