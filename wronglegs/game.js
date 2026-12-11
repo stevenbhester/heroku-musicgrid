@@ -156,7 +156,8 @@ function Lobby() {
   }
   function pickQuestion() {
     const own = G.texts.q;
-    if (own.length && Math.random() < .75) return own.splice(Math.random() * own.length | 0, 1)[0];
+    // Players' own contests always come first; stock ones only once theirs run out.
+    if (own.length) return own.splice(Math.random() * own.length | 0, 1)[0];
     if (!G.questions.length) G.questions = shuffle(M().questions);
     return { text: G.questions.pop(), by: null };
   }
