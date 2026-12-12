@@ -16,6 +16,10 @@
 // It is one saved timestamp. GET /tt/events returns it as `graduation` ({ at } or null).
 //   POST   /tt/graduation    { at }  sets it; the first press wins and later ones get that time back
 //   DELETE /tt/graduation    clears it, if she needs a tube again
+//
+// Revealed awards: trophies that were earned but queued are opened one at a time from the cabinet.
+// GET /tt/events returns them as `revealed` ({ trophyKey: time }).
+//   POST   /tt/reveal        { key }  marks one as opened, for good; returns the whole list
 
 const express = require('express');
 const cors = require('cors');
@@ -140,11 +144,28 @@ async function graduation() {
 }
 
 router.get('/events', wrap(async (req, res) => {
-  const [{ rows }, grad] = await Promise.all([
+  const [{ rows }, grad, shown] = await Promise.all([
     pool.query('SELECT * FROM taratube_events ORDER BY at, id'),
     graduation(),
+    revealed(),
   ]);
-  res.json({ events: rows.map(row), graduation: grad });
+  res.json({ events: rows.map(row), graduation: grad, revealed: shown });
+}));
+
+async function revealed() {
+  const { rows } = await pool.query("SELECT value FROM taratube_meta WHERE key = 'revealed'");
+  return rows.length ? rows[0].value : {};
+}
+
+// The first time a trophy is opened is the one that's kept.
+router.post('/reveal', wrap(async (req, res) => {
+  const key = String((req.body || {}).key || '');
+  if (!/^[a-z0-9-]{1,40}$/.test(key)) return res.status(400).json({ error: 'key must be a trophy id' });
+  await pool.query(
+    `INSERT INTO taratube_meta (key, value) VALUES ('revealed', jsonb_build_object($1::text, $2::text))
+     ON CONFLICT (key) DO UPDATE SET value = jsonb_build_object($1::text, $2::text) || taratube_meta.value, updated_at = now()`,
+    [key, new Date().toISOString()]);
+  res.json({ revealed: await revealed() });
 }));
 
 router.post('/graduation', wrap(async (req, res) => {
