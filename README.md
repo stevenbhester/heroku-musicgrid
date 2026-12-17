@@ -91,3 +91,24 @@ address is stored.
 https://www.stevenhester.com/last-mile/stats/ (only stevenhester.com may read them from a browser). Reads are
 capped at 120 an hour per address, so the key can't be guessed. `LM_RATINGS_PER_IP_HOUR` (default
 600) caps how many one address may send.
+
+## Snuffed (`/sv`)
+
+Snuffed is a fantasy league for the TV show Survivor, played at stevenhester.com/survivor (pages in
+`stevenbhester/stevenhester-com` under `/survivor`). Friends join a league with a code, a name and a 4 to 8
+digit PIN; there are no emails or accounts.
+
+- `survivor/engine.js` is the whole game as plain functions with no database, clock or randomness of its own:
+  the draft, lineups, parchments, idols and extra votes, free agents, trades, duels and scoring.
+- `survivor/index.js` is sign-in, storage and HTTP. Its header comment lists the routes.
+- `survivor/season51.js` is the built-in Survivor 51 replay (episodes 1 to 12; the commissioner enters the finale).
+
+A league is one row of `sv_leagues` (created on first use in the app's Postgres): its whole state as JSON,
+changed under a row lock. Scores are worked out again on every read, so a corrected episode result fixes
+every total.
+
+```
+node --test survivor/engine.test.js
+```
+
+`SV_LEAGUES_PER_IP_DAY` (default 20) caps how many leagues one address can create in a day.

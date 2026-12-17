@@ -17,6 +17,8 @@ app.use('/wl', require('./wronglegs').router);
 app.use('/tt', require('./taratube'));
 // TubeTime (NG tube log for any family, with Google/Facebook/email accounts; source in tubetime/): pages and API at /tubetime.
 app.use('/tubetime', require('./tubetime'));
+// Snuffed (fantasy league for the TV show Survivor, pages at stevenhester.com/survivor): leagues, draft, weekly play at /sv.
+app.use('/sv', require('./survivor'));
 
 app.use(express.json());
 const corsOptions ={
