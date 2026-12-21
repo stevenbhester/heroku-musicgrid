@@ -1,7 +1,10 @@
 // Last Mile's routes: POST /feedback (bug reports and feedback sent from inside
 // the game, each filed as an issue in a GitHub repo), POST and GET /ratings
 // (testers' level ratings, kept in the database: see ratings.js), POST /daily and
-// GET /daily/stats (daily puzzle results and today's numbers: see daily.js) and GET /health. Built on
+// GET /daily/stats (daily puzzle results and today's numbers: see daily.js), POST /friends/... (friend codes,
+// the friends' board, recordings, reactions and the bell: see friends.js), POST /notes/... (the sticky notes
+// players leave each other every 100 jobs, and reporting one; and for Steven, GET /notes/admin and
+// POST /notes/admin/remove and /clear: see notes.js) and GET /health. Built on
 // Frontiers Celestia's report pipeline (frontiers/): the same GitHub client,
 // filing, de-duplication and rate limits, with Last Mile's own fields and issue.
 
@@ -15,6 +18,8 @@ const crypto = require('crypto');
 const { createRatings, createMemoryStore, createPgStore, BadRating } = require('./ratings');
 const daily = require('./daily');
 const skill = require('./skill');
+const friends = require('./friends');
+const notes = require('./notes');
 
 // A screenshot of 1 MB is about 1.4 MB as base64, and the log fits in the rest.
 const BODY_LIMIT = '2mb';
@@ -62,7 +67,7 @@ function createApp(cfg) {
   const dailyStore = cfg.dailyStore
     || (cfg.databaseUrl ? daily.createPgStore({ url: cfg.databaseUrl }) : null)
     || (cfg.isProduction ? null : daily.createMemoryStore());
-  const days = dailyStore ? daily.createDaily({ store: dailyStore }) : null;
+  const days = dailyStore ? daily.createDaily({ store: dailyStore, now: cfg.now }) : null;
   const dailyRoute = (job) => async (req, res) => {
     if (!days) return res.status(503).json({ error: 'Daily results aren\'t being taken right now.' });
     try {
@@ -75,7 +80,86 @@ function createApp(cfg) {
     }
   };
 
-  app.get('/health', (req, res) => res.json({ ok: true, filing, ratings: Boolean(ratings), daily: Boolean(days) }));
+  // Friends: its own tables beside the daily results, which it reads (through the same few connections when
+  // that's Postgres). Off wherever the daily results are.
+  const friendsStore = cfg.friendsStore
+    || (dailyStore && dailyStore.pool ? friends.createPgStore({ pool: dailyStore.pool }) : null)
+    || (cfg.isProduction ? null : friends.createMemoryStore());
+  const pals = dailyStore && friendsStore ? friends.createFriends({ store: friendsStore, dailyStore, now: cfg.now }) : null;
+  // Every one is a POST with the phone's id in the body, and counted against that id: `family` is which count,
+  // `max` how many an hour. An id costs nothing to make up, though, so they're counted by address as well.
+  const friendsPerIp = limiter.limit({ name: 'friends-hour', max: cfg.friendsPerIpHour || 1200, windowMs: HOUR, error: 'Too many requests. Try again later.' });
+  const friendsRoute = (path, family, max, job, limit = '8kb') => app.post(
+    `/friends/${path}`,
+    friendsPerIp,
+    express.json({ limit, strict: true }),
+    async (req, res) => {
+      if (!pals) return res.status(503).json({ error: 'Friends aren\'t switched on right now.' });
+      try {
+        const went = limiter.hit(`friends-${family}`, friends.deviceOf(req.body), max, HOUR);
+        if (!went.allowed) {
+          res.setHeader('Retry-After', String(went.retryAfter));
+          return res.status(429).json({ error: 'Too many requests. Try again later.' });
+        }
+        const out = await job(req.body);
+        res.status(out.status).json(out.body);
+      } catch (err) {
+        if (err instanceof friends.BadFriend) return res.status(err.status).json({ error: err.message, ...err.extra });
+        console.error(`[lm friends] ${err.message}`);
+        res.status(502).json({ error: 'Couldn\'t do that just now. Try again later.' });
+      }
+    },
+  );
+  const perDevice = cfg.friendsPerDeviceHour || 120;
+  friendsRoute('me', 'me', perDevice, (body) => pals.me(body));
+  friendsRoute('add', 'edit', perDevice, (body) => pals.add(body));
+  friendsRoute('remove', 'edit', perDevice, (body) => pals.remove(body));
+  friendsRoute('notify', 'edit', perDevice, (body) => pals.notify(body));
+  friendsRoute('board', 'board', perDevice, (body) => pals.board(body));
+  friendsRoute('run', 'run', perDevice, (body) => pals.run(body));
+  // (A recording is up to 64 KB of JSON, and there's one a day to send.)
+  friendsRoute('run/save', 'save', cfg.runSavesPerDeviceHour || 30, (body) => pals.save(body), '96kb');
+  friendsRoute('react', 'react', perDevice, (body) => pals.react(body));
+  friendsRoute('bell', 'bell', perDevice, (body) => pals.bell(body));
+
+  // Milestone notes: a table of their own in the same database, through the same few connections. A note's
+  // writer is named to their friends, so the friends' store is read for that (and without one, nobody is).
+  const notesStore = cfg.notesStore
+    || (dailyStore && dailyStore.pool ? notes.createPgStore({ pool: dailyStore.pool }) : null)
+    || (cfg.isProduction ? null : notes.createMemoryStore());
+  const stickies = notesStore ? notes.createNotes({ store: notesStore, friendsStore, now: cfg.now }) : null;
+  // Counted the way the friends' routes are: by address across all of them, and by phone for each `family`.
+  const notesPerIp = limiter.limit({ name: 'notes-hour', max: cfg.friendsPerIpHour || 1200, windowMs: HOUR, error: 'Too many requests. Try again later.' });
+  const notesRoute = (path, family, max, job) => app.post(
+    `/notes/${path}`,
+    notesPerIp,
+    express.json({ limit: '8kb', strict: true }),
+    async (req, res) => {
+      if (!stickies) return res.status(503).json({ error: 'Notes aren\'t switched on right now.' });
+      try {
+        const went = limiter.hit(`notes-${family}`, notes.deviceOf(req.body), max, HOUR);
+        if (!went.allowed) {
+          res.setHeader('Retry-After', String(went.retryAfter));
+          return res.status(429).json({ error: 'Too many requests. Try again later.' });
+        }
+        const out = await job(req.body);
+        res.status(out.status).json(out.body);
+      } catch (err) {
+        if (err instanceof notes.BadNote) return res.status(err.status).json({ error: err.message, ...err.extra });
+        console.error(`[lm notes] ${err.message}`);
+        res.status(502).json({ error: 'Couldn\'t do that just now. Try again later.' });
+      }
+    },
+  );
+  notesRoute('board', 'board', perDevice, (body) => stickies.board(body));
+  // (There's one note to leave and one gift to take every 100 jobs: 60 an hour is far more than any game needs.
+  // Reports come out of the same 60.)
+  const notesWrites = cfg.notesPerDeviceHour || 60;
+  notesRoute('leave', 'write', notesWrites, (body) => stickies.leave(body));
+  notesRoute('claim', 'write', notesWrites, (body) => stickies.claim(body));
+  notesRoute('report', 'write', notesWrites, (body) => stickies.report(body));
+
+  app.get('/health', (req, res) => res.json({ ok: true, filing, ratings: Boolean(ratings), daily: Boolean(days), friends: Boolean(pals), notes: Boolean(stickies) }));
 
   app.post(
     '/daily',
@@ -121,6 +205,24 @@ function createApp(cfg) {
     next();
   };
   app.get('/ratings', readerCors, keyTries, adminOnly, ratingsRoute((req) => ratings.list(req.query)));
+
+  // Looking after the notes boards is Steven's too, with the same key: every note on a board with how many
+  // have reported it, taking one off for good, and putting a reported one back (notes.js).
+  const notesAdmin = (job) => async (req, res) => {
+    if (!stickies) return res.status(503).json({ error: 'Notes aren\'t switched on right now.' });
+    try {
+      const out = await job(req);
+      res.status(out.status).json(out.body);
+    } catch (err) {
+      if (err instanceof notes.BadNote) return res.status(err.status).json({ error: err.message, ...err.extra });
+      console.error(`[lm notes] ${err.message}`);
+      res.status(502).json({ error: 'Couldn\'t do that just now. Try again later.' });
+    }
+  };
+  app.get('/notes/admin', keyTries, adminOnly, notesAdmin((req) => stickies.adminList(req.query)));
+  // (The key is asked for before the body is read.)
+  app.post('/notes/admin/remove', keyTries, adminOnly, express.json({ limit: '2kb', strict: true }), notesAdmin((req) => stickies.adminRemove(req.body)));
+  app.post('/notes/admin/clear', keyTries, adminOnly, express.json({ limit: '2kb', strict: true }), notesAdmin((req) => stickies.adminClear(req.body)));
 
   // What the records say about each tester (lastmile/skill.js): an estimated skill, and where they stand for
   // skill and grit. Everyone's, for Steven's stats page (the same key); and a phone's own, for the game's

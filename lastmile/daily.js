@@ -19,6 +19,9 @@
 // unless a streak freeze covers it. Phones that count their own (build 40 on) send streak, best and freezes
 // with each result, and those are believed.
 //
+// Friends (friends.js) read results back through the store: rowsOf (what a streak is worked out from) and
+// results (whole rows, with finishedAt: when a day's result came in, for telling friends about it).
+//
 // Nothing here says who a player is: `device` is a random id the game made up. No address is kept.
 // Kept in Postgres when there's a database, in memory otherwise (tests; a restart forgets them).
 
@@ -130,8 +133,10 @@ function streakOf(rows, today) {
     if (r.solved) {
       solved += 1;
       streak += 1;
-      if (Number.isInteger(r.streak)) streak = r.streak;
     }
+    // The phone's own count, when it sent one, on any day it played: it knows days this server never saw
+    // (a friend who joined mid-streak), and a day played and not solved keeps the streak it had.
+    if (Number.isInteger(r.streak)) streak = r.streak;
     if (Number.isInteger(r.freezes)) freezes = r.freezes;
     best = Math.max(best, streak, Number.isInteger(r.best) ? r.best : 0);
     prev = d;
@@ -168,17 +173,25 @@ function streaks(rows, today) {
   return out;
 }
 
+// When a day's result came in (ms), for telling friends: set when a day is first over, and again if a miss
+// becomes a solve. The same result sent twice keeps its first time, so it's news once. Null while it's open.
+function finishedAt(had, r, at) {
+  if (r.open) return null;
+  if (had && !had.open && had.solved === r.solved) return had.finishedAt ?? null;
+  return at;
+}
+
 function createMemoryStore() {
   const rows = new Map();
   return {
     kind: 'memory',
     async ready() {},
-    async put(r) {
+    async put(r, at = Date.now()) {
       const key = `${r.device}|${r.day}`;
       const had = rows.get(key);
       if (had && had.solved && !r.solved) return false;
       if (had && !had.open && r.open) return false;
-      rows.set(key, { ...r });
+      rows.set(key, { ...r, finishedAt: finishedAt(had, r, at) });
       return true;
     },
     async day(day) {
@@ -186,6 +199,14 @@ function createMemoryStore() {
     },
     async all() {
       return [...rows.values()];
+    },
+    async rowsOf(devices) {
+      const want = new Set(devices);
+      return [...rows.values()].filter((r) => want.has(r.device));
+    },
+    async results(devices, fromDay, toDay) {
+      const want = new Set(devices);
+      return [...rows.values()].filter((r) => want.has(r.device) && r.day >= fromDay && r.day <= toDay).map((r) => ({ ...r }));
     },
   };
 }
@@ -203,6 +224,7 @@ function createPgStore({ pool, url }) {
   let made = null;
   return {
     kind: 'postgres',
+    pool, // (friends.js keeps its tables through the same few connections)
     ready() {
       made = made || (async () => {
         await pool.query(`CREATE TABLE IF NOT EXISTS lm_daily_results (
@@ -214,20 +236,27 @@ function createPgStore({ pool, url }) {
         // (Added with streaks: a day still open, and the phone's own streak, best and freezes.)
         await pool.query(`ALTER TABLE lm_daily_results ADD COLUMN IF NOT EXISTS open BOOLEAN NOT NULL DEFAULT false,
           ADD COLUMN IF NOT EXISTS streak INTEGER, ADD COLUMN IF NOT EXISTS best INTEGER, ADD COLUMN IF NOT EXISTS freezes SMALLINT`);
+        // (Added with friends: when the day's result came in, ms since 1970: see finishedAt. received_at won't
+        // do: it moves every time a phone sends the same result again. Rows from before this have none, and
+        // are never told to friends.)
+        await pool.query('ALTER TABLE lm_daily_results ADD COLUMN IF NOT EXISTS finished_at BIGINT');
       })().catch((err) => { made = null; throw err; });
       return made;
     },
-    async put(r) {
+    async put(r, at = Date.now()) {
       const res = await pool.query(
-        `INSERT INTO lm_daily_results (device, day, version, solved, score, secs, tries, tiles, undos, badges, open, streak, best, freezes)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
+        `INSERT INTO lm_daily_results (device, day, version, solved, score, secs, tries, tiles, undos, badges, open, streak, best, freezes, finished_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
          ON CONFLICT (device, day) DO UPDATE SET version = EXCLUDED.version, solved = EXCLUDED.solved,
            score = EXCLUDED.score, secs = EXCLUDED.secs, tries = EXCLUDED.tries, tiles = EXCLUDED.tiles,
            undos = EXCLUDED.undos, badges = EXCLUDED.badges, open = EXCLUDED.open, streak = EXCLUDED.streak,
-           best = EXCLUDED.best, freezes = EXCLUDED.freezes, received_at = now()
+           best = EXCLUDED.best, freezes = EXCLUDED.freezes, received_at = now(),
+           finished_at = CASE WHEN EXCLUDED.open THEN NULL
+             WHEN NOT lm_daily_results.open AND lm_daily_results.solved = EXCLUDED.solved THEN lm_daily_results.finished_at
+             ELSE EXCLUDED.finished_at END
          WHERE (NOT lm_daily_results.solved OR EXCLUDED.solved) AND (lm_daily_results.open OR NOT EXCLUDED.open)`,
         [r.device, r.day, r.version, r.solved, r.score, r.secs, r.tries, r.tiles, r.undos, JSON.stringify(r.badges),
-          r.open, r.streak, r.best, r.freezes]);
+          r.open, r.streak, r.best, r.freezes, r.open ? null : at]);
       return res.rowCount === 1;
     },
     async day(day) {
@@ -239,6 +268,18 @@ function createPgStore({ pool, url }) {
       const res = await pool.query('SELECT device, day, solved, open, streak, best, freezes FROM lm_daily_results');
       return res.rows;
     },
+    async rowsOf(devices) {
+      const res = await pool.query(
+        'SELECT device, day, solved, open, streak, best, freezes FROM lm_daily_results WHERE device = ANY($1)', [devices]);
+      return res.rows;
+    },
+    async results(devices, fromDay, toDay) {
+      const res = await pool.query(
+        `SELECT device, day, solved, open, score, secs, tries, badges, finished_at FROM lm_daily_results
+         WHERE device = ANY($1) AND day >= $2 AND day <= $3`, [devices, fromDay, toDay]);
+      // (BIGINT comes back as text.)
+      return res.rows.map(({ finished_at: at, ...r }) => ({ ...r, finishedAt: at === null ? null : Number(at) }));
+    },
   };
 }
 
@@ -249,7 +290,7 @@ function createDaily({ store, now = () => Date.now() }) {
       const r = readResult(body);
       await store.ready();
       // (Today's numbers stay cached for up to a minute; the game shows the player's own result itself.)
-      const changed = await store.put(r);
+      const changed = await store.put(r, now());
       return { status: changed ? 201 : 200, body: { ok: true } };
     },
     async stats(query) {
@@ -270,4 +311,4 @@ function createDaily({ store, now = () => Date.now() }) {
   };
 }
 
-module.exports = { createDaily, createMemoryStore, createPgStore, readResult, summarize, streakOf, streaks, BadResult };
+module.exports = { createDaily, createMemoryStore, createPgStore, readResult, summarize, streakOf, streaks, dayNumber, dayName, BadResult };
