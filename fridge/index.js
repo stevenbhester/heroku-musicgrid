@@ -176,11 +176,12 @@ function cleanLen(v, start, dflt) {
 const COLLS = ['people', 'ideas', 'slots', 'notes', 'stickers', 'bands', 'letters', 'pokes', 'kidPicks', 'leftovers'];
 
 function newLetters() {
-  // A jumble along the bottom of the door. x and y are fractions of the letter board.
+  // A jumble along the bottom of the door, spaced so a phone can tell the letters apart.
+  // x and y are fractions of the letter board.
   return LETTERS.split('').map((ch, i) => ({
     id: 'L' + (i + 1), ch,
-    x: Math.round((0.04 + (i % 15) * 0.063 + ((i * 7) % 5) * 0.004) * 1000) / 1000,
-    y: Math.round((0.56 + Math.floor(i / 15) * 0.14 + ((i * 3) % 4) * 0.008) * 1000) / 1000,
+    x: Math.round((0.06 + (i % 12) * 0.08 + ((i * 7) % 5) * 0.004) * 1000) / 1000,
+    y: Math.round((0.5 + Math.floor(i / 12) * 0.125 + ((i * 3) % 4) * 0.008) * 1000) / 1000,
     rot: ((i * 37) % 21) - 10,
   }));
 }
