@@ -19,6 +19,8 @@ app.use('/tt', require('./taratube'));
 app.use('/tubetime', require('./tubetime'));
 // Snuffed (fantasy league for the TV show Survivor, pages at stevenhester.com/survivor): leagues, draft, weekly play at /sv.
 app.use('/sv', require('./survivor'));
+// The Fridge (a small shared planning board, passcode in FRIDGE_KEY): /ff.
+app.use('/ff', require('./fridge'));
 
 app.use(express.json());
 const corsOptions ={
