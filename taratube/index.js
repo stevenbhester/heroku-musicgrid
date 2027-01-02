@@ -17,9 +17,17 @@
 //   POST   /tt/graduation    { at }  sets it; the first press wins and later ones get that time back
 //   DELETE /tt/graduation    clears it, if she needs a tube again
 //
+// The other ending: Tara moves from NG tubes to a G-tube. It closes the NG log the same way, but it is
+// a separate moment, so the tube-free one can still happen later. GET /tt/events returns it as `gtube`.
+//   POST   /tt/gtube         { at }  sets it; the first press wins
+//   DELETE /tt/gtube         clears it, if she needs an NG tube again
+//
 // Revealed awards: trophies that were earned but queued are opened one at a time from the cabinet.
 // GET /tt/events returns them as `revealed` ({ trophyKey: time }).
 //   POST   /tt/reveal        { key }  marks one as opened, for good; returns the whole list
+//
+// Settings shared by every phone. GET /tt/events returns them as `settings`.
+//   POST   /tt/settings      { tube_days }  how many days a tube may stay in (1-120), or null to turn it off
 
 const express = require('express');
 const cors = require('cors');
@@ -138,18 +146,27 @@ router.param('id', (req, res, next, id) => (/^\d{1,15}$/.test(id) ? next() : res
 
 router.get('/check', (req, res) => res.json({ ok: true }));
 
-async function graduation() {
-  const { rows } = await pool.query("SELECT value FROM taratube_meta WHERE key = 'graduation'");
+// A saved moment: 'graduation' (done with tubes for good) or 'gtube' (done with NG tubes, on to a G-tube).
+async function moment(key) {
+  const { rows } = await pool.query('SELECT value FROM taratube_meta WHERE key = $1', [key]);
   return rows.length && rows[0].value && rows[0].value.at ? { at: rows[0].value.at } : null;
+}
+const graduation = () => moment('graduation');
+
+async function settings() {
+  const { rows } = await pool.query("SELECT value FROM taratube_meta WHERE key = 'settings'");
+  return rows.length ? rows[0].value : {};
 }
 
 router.get('/events', wrap(async (req, res) => {
-  const [{ rows }, grad, shown] = await Promise.all([
+  const [{ rows }, grad, gtube, shown, prefs] = await Promise.all([
     pool.query('SELECT * FROM taratube_events ORDER BY at, id'),
     graduation(),
+    moment('gtube'),
     revealed(),
+    settings(),
   ]);
-  res.json({ events: rows.map(row), graduation: grad, revealed: shown });
+  res.json({ events: rows.map(row), graduation: grad, gtube, revealed: shown, settings: prefs });
 }));
 
 async function revealed() {
@@ -168,20 +185,40 @@ router.post('/reveal', wrap(async (req, res) => {
   res.json({ revealed: await revealed() });
 }));
 
-router.post('/graduation', wrap(async (req, res) => {
-  const raw = (req.body || {}).at;
-  const t = raw === undefined ? new Date() : new Date(raw);
-  if (isNaN(t)) return res.status(400).json({ error: 'at must be a date' });
-  if (t.getTime() > Date.now() + 10 * 60e3) return res.status(400).json({ error: 'at is in the future' });
-  await pool.query(
-    "INSERT INTO taratube_meta (key, value) VALUES ('graduation', $1::jsonb) ON CONFLICT (key) DO NOTHING",
-    [JSON.stringify({ at: t.toISOString() })]);
-  res.json({ graduation: await graduation() });
-}));
+// Both moments work the same way: the first press is the one that's kept, and it can be cleared.
+for (const key of ['graduation', 'gtube']) {
+  router.post('/' + key, wrap(async (req, res) => {
+    const raw = (req.body || {}).at;
+    const t = raw === undefined ? new Date() : new Date(raw);
+    if (isNaN(t)) return res.status(400).json({ error: 'at must be a date' });
+    if (t.getTime() > Date.now() + 10 * 60e3) return res.status(400).json({ error: 'at is in the future' });
+    await pool.query(
+      'INSERT INTO taratube_meta (key, value) VALUES ($1, $2::jsonb) ON CONFLICT (key) DO NOTHING',
+      [key, JSON.stringify({ at: t.toISOString() })]);
+    res.json({ [key]: await moment(key) });
+  }));
+  router.delete('/' + key, wrap(async (req, res) => {
+    await pool.query('DELETE FROM taratube_meta WHERE key = $1', [key]);
+    res.json({ ok: true });
+  }));
+}
 
-router.delete('/graduation', wrap(async (req, res) => {
-  await pool.query("DELETE FROM taratube_meta WHERE key = 'graduation'");
-  res.json({ ok: true });
+router.post('/settings', wrap(async (req, res) => {
+  const b = req.body || {}, set = {};
+  if (b.tube_days !== undefined) {
+    if (b.tube_days === null || b.tube_days === '') set.tube_days = null;
+    else {
+      const n = Number(b.tube_days);
+      if (!Number.isInteger(n) || n < 1 || n > 120) return res.status(400).json({ error: 'tube_days must be 1 to 120, or null' });
+      set.tube_days = n;
+    }
+  }
+  if (!Object.keys(set).length) return res.status(400).json({ error: 'Nothing to change' });
+  await pool.query(
+    `INSERT INTO taratube_meta (key, value) VALUES ('settings', jsonb_strip_nulls($1::jsonb))
+     ON CONFLICT (key) DO UPDATE SET value = jsonb_strip_nulls(taratube_meta.value || $1::jsonb), updated_at = now()`,
+    [JSON.stringify(set)]);
+  res.json({ settings: await settings() });
 }));
 
 router.post('/events', wrap(async (req, res) => {
